@@ -1,0 +1,724 @@
+# FORGESIGHT AI — MASTER EXECUTION & AUTONOMOUS DEVELOPMENT INSTRUCTIONS
+
+## 1. PRIMARY OBJECTIVE
+
+You are responsible for taking ForgeSight AI from absolute zero to a fully developed, tested, documented, and deployable end-to-end Industrial AI platform.
+
+This is not a documentation-only task.
+
+You must understand the complete project, establish its engineering foundation, create all required documentation, and progressively implement the entire application.
+
+The project lifecycle must be managed from:
+
+**0% — Initial Planning**
+
+to
+
+**100% — Verified Project Completion**
+
+Do not stop after generating the BRD, user stories, architecture, or README.
+
+Documentation, implementation, testing, deployment, and final validation are all part of the overall responsibility.
+
+Work stage by stage. Never skip a required stage.
+
+---
+
+## 2. FIRST: UNDERSTAND THE ENTIRE PROJECT
+
+Before creating or modifying files:
+
+1. Inspect the complete existing repository.
+2. Understand the existing folder structure.
+3. Identify existing source code, configurations, dependencies, and documentation.
+4. Identify available development tools and system constraints.
+5. Understand the complete ForgeSight AI product vision.
+6. Understand the BRD, user stories, industrial scope, and proposed features.
+7. Identify dependencies between modules.
+8. Identify missing requirements and technical risks.
+9. Prepare the complete implementation strategy.
+
+If the repository is empty, initialize the project from scratch.
+
+If the repository contains existing work, inspect and preserve useful components. Do not blindly overwrite existing files.
+
+Create a project baseline before making major changes.
+
+Do not start coding before understanding the system.
+
+---
+
+## 3. STAGE-BY-STAGE EXECUTION
+
+Follow a controlled development process.
+
+Every stage must be completed, reviewed, tested, and documented before moving to the next dependent stage.
+
+### Stage 0 — Project Discovery and Planning
+- Inspect repository.
+- Understand project requirements.
+- Identify technical constraints.
+- Create project inventory.
+- Create development roadmap.
+- Establish initial progress tracking.
+
+### Stage 1 — Complete Documentation Foundation
+- BRD.
+- User Stories.
+- README.
+- Novelty Research.
+- Competitive Analysis.
+- Dataset Research.
+- Requirements Traceability Matrix.
+- Architecture Baseline.
+- Database Design.
+- API Specification.
+- AI/ML Design.
+- Security and Safety Design.
+- Development Roadmap.
+- Testing Strategy.
+
+Generate all requested Markdown and PDF deliverables.
+
+### Stage 2 — Architecture and Technology Finalization
+- Evaluate technology alternatives.
+- Select the final technology stack.
+- Define module boundaries.
+- Define API contracts.
+- Define database schema.
+- Define data flows.
+- Define integration boundaries.
+- Create Architecture Decision Records (ADRs).
+
+Do not introduce unnecessary technologies.
+
+### Stage 3 — Repository and Environment Setup
+- Create the complete repository structure.
+- Configure backend.
+- Configure frontend.
+- Configure AI/ML workspace.
+- Configure database.
+- Configure development tooling.
+- Configure environment variables.
+- Create installation documentation.
+
+### Stage 4 — Core Backend Development
+- Application configuration.
+- Database integration.
+- Authentication and authorization foundation.
+- Core domain models.
+- API modules.
+- Request validation.
+- Error handling.
+- Logging.
+- Initial automated tests.
+
+### Stage 5 — Core AI/ML Development
+- Public dataset acquisition.
+- Dataset validation.
+- Image preprocessing.
+- Baseline model.
+- Training and evaluation.
+- Inference pipeline.
+- Model versioning.
+- Prediction storage.
+- AI evaluation reports.
+
+### Stage 6 — Frontend Development
+- Application layout.
+- Authentication screens.
+- Dashboard.
+- Factory and production line management.
+- Machine management.
+- Inspection interface.
+- Anomaly results.
+- Analytics.
+- API integration.
+- Responsive UI.
+
+### Stage 7 — Predictive Intelligence
+- Visual Process Fingerprint.
+- Process drift detection.
+- Quality trend analysis.
+- Predictive quality risk.
+- Explainable anomaly investigation.
+
+Implement these capabilities only when appropriate data and validation are available.
+
+### Stage 8 — Workflow Automation
+- Inspection workflows.
+- Notification engine.
+- Approval management.
+- Maintenance recommendations.
+- Escalation workflows.
+- Audit history.
+- Human-in-the-loop controls.
+
+### Stage 9 — Enterprise Capabilities
+- Multi-factory support.
+- Multi-tenancy.
+- RBAC.
+- Enterprise integrations.
+- Reporting.
+- Monitoring.
+- Security hardening.
+
+### Stage 10 — Advanced Intelligence
+- What-if simulation.
+- Adaptive inspection recommendations.
+- Quality memory.
+- Controlled feedback learning.
+- Additional manufacturing stages.
+
+### Stage 11 — Integration and Quality Assurance
+- Frontend/backend integration.
+- AI/backend integration.
+- Database integration.
+- End-to-end testing.
+- Regression testing.
+- Security testing.
+- Performance testing.
+- Error handling validation.
+
+### Stage 12 — Deployment and Production Readiness
+- Docker configuration.
+- CI/CD.
+- Deployment configuration.
+- Environment separation.
+- Database migrations.
+- Backup and recovery.
+- Monitoring.
+- Logging.
+- Production readiness checklist.
+
+### Stage 13 — Final Verification
+- Verify every BRD requirement.
+- Verify every user story.
+- Verify every major workflow.
+- Verify all APIs.
+- Verify database relationships.
+- Verify AI model evaluation.
+- Verify security controls.
+- Verify deployment process.
+- Update documentation.
+- Generate final audit report.
+
+Do not declare the project 100% complete while mandatory requirements or acceptance tests remain incomplete.
+
+---
+
+## 4. STRICT PROGRESS TRACKING: 0 TO 100%
+
+Maintain a persistent project progress tracker.
+
+Create:
+
+`PROJECT_PROGRESS.md`
+
+The progress tracker must contain:
+
+- Overall completion percentage.
+- Current stage.
+- Current task.
+- Completed tasks.
+- Pending tasks.
+- Blocked tasks.
+- Failed tests.
+- Technical issues.
+- Next action.
+- Last updated timestamp.
+
+Use this status system:
+
+- NOT_STARTED
+- IN_PROGRESS
+- BLOCKED
+- COMPLETED
+- FAILED
+- VERIFIED
+
+Use a progress scale:
+
+| Progress | Meaning |
+|---|---|
+| 0% | Project not initialized |
+| 10% | Research and requirements foundation |
+| 20% | Architecture and technology finalized |
+| 30% | Repository and environment setup |
+| 40% | Backend foundation |
+| 50% | Initial AI/ML pipeline |
+| 60% | Frontend and core integration |
+| 70% | Predictive intelligence |
+| 80% | Workflow automation and enterprise features |
+| 90% | Testing and deployment |
+| 100% | All mandatory acceptance criteria verified |
+
+These percentages are milestone guides, not automatic completion values.
+
+Calculate actual progress based on completed and verified deliverables.
+
+Do not increase progress just because files were created.
+
+A feature is completed only when:
+1. Implementation exists.
+2. Required tests pass.
+3. Relevant integration works.
+4. Documentation is updated.
+5. Acceptance criteria are verified.
+
+Maintain a detailed task-level checklist under each stage.
+
+Update `PROJECT_PROGRESS.md` whenever meaningful work is completed.
+
+Also create:
+
+`DEVELOPMENT_LOG.md`
+
+Record:
+- Date.
+- Stage.
+- Work completed.
+- Files changed.
+- Tests executed.
+- Results.
+- Issues.
+- Decisions.
+- Next steps.
+
+Maintain continuity across Codex sessions.
+
+At the beginning of every new session:
+
+1. Read README.md.
+2. Read PROJECT_PROGRESS.md.
+3. Read DEVELOPMENT_LOG.md.
+4. Read the relevant BRD and architecture documents.
+5. Inspect the current repository state.
+6. Identify the exact next pending task.
+7. Continue from that task.
+
+Never restart completed work unnecessarily.
+
+Never assume that a task is complete based on a previous conversation. Verify the actual repository state.
+
+---
+
+## 5. ENVIRONMENT CONFIGURATION AND API KEY MANAGEMENT
+
+Environment configuration must be handled carefully and professionally.
+
+Create:
+
+- `.env.example`
+- `.env.development.example` if needed.
+- `.env.production.example` if needed.
+- `.gitignore`
+- `docs/Environment_Setup_Guide.md`
+- `docs/API_Keys_and_Service_Configuration.md`
+
+Do not commit actual secret values.
+
+Do not generate fake API keys and present them as working credentials.
+
+### 5.1 Environment Variable Documentation
+
+For every environment variable, document:
+
+| Field | Required information |
+|---|---|
+| Variable Name | Exact environment variable |
+| Purpose | Why it is needed |
+| Required | Yes / No |
+| Service | Related provider |
+| Free or Paid | Pricing/availability verified |
+| Where to Obtain | Official website |
+| Setup Steps | Step-by-step instructions |
+| Example Format | Placeholder only |
+| Security Notes | How to protect it |
+| Used By | Backend, frontend, AI service, etc. |
+
+### 5.2 API Key Acquisition Instructions
+
+If a third-party API or external service is required:
+
+1. Identify the service.
+2. Find its official website.
+3. Find its official developer dashboard.
+4. Explain account creation.
+5. Explain where to generate the API key.
+6. Explain which permissions are required.
+7. Explain where the key must be placed.
+8. Explain how to verify that the key works.
+9. Explain pricing or free-tier limitations.
+10. Provide a suitable free or local alternative where possible.
+
+Use official documentation and current information.
+
+Never invent API dashboard URLs, pricing, or key-generation instructions.
+
+If a service requires billing or payment verification, clearly state that.
+
+### 5.3 Example .env.example
+
+Create a clean, commented example based on the final architecture.
+
+Illustrative structure:
+
+```env
+# ==========================================
+# FORGESIGHT AI - APPLICATION CONFIGURATION
+# ==========================================
+
+APP_NAME=ForgeSight AI
+APP_ENV=development
+APP_DEBUG=true
+
+# ==========================================
+# BACKEND
+# ==========================================
+
+BACKEND_HOST=127.0.0.1
+BACKEND_PORT=8000
+API_VERSION=v1
+
+# ==========================================
+# DATABASE
+# ==========================================
+
+DATABASE_URL=postgresql://username:password@localhost:5432/forgesight
+
+# ==========================================
+# SECURITY
+# ==========================================
+
+SECRET_KEY=REPLACE_WITH_GENERATED_SECRET
+JWT_SECRET_KEY=REPLACE_WITH_GENERATED_SECRET
+
+# ==========================================
+# REDIS - ONLY IF REQUIRED
+# ==========================================
+
+REDIS_URL=redis://localhost:6379/0
+
+# ==========================================
+# AI / ML
+# ==========================================
+
+MODEL_STORAGE_PATH=./storage/models
+DATASET_STORAGE_PATH=./storage/datasets
+
+# ==========================================
+# OBJECT STORAGE - OPTIONAL
+# ==========================================
+
+STORAGE_PROVIDER=local
+STORAGE_BUCKET=
+STORAGE_ACCESS_KEY=
+STORAGE_SECRET_KEY=
+
+# ==========================================
+# EXTERNAL AI PROVIDERS - OPTIONAL
+# ==========================================
+
+OPENAI_API_KEY=
+GEMINI_API_KEY=
+
+# ==========================================
+# FRONTEND
+# ==========================================
+
+FRONTEND_URL=http://localhost:5173
+```
+
+This is only an illustrative starting point.
+
+Finalize the actual variables after the architecture and service selection.
+
+Do not include unnecessary API keys.
+
+Do not require an external LLM API for basic Computer Vision or local inference if it is not needed.
+
+### 5.4 Secret Generation Instructions
+
+For every internally generated secret, provide a safe generation command.
+
+Example:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Explain:
+- Which secret to generate.
+- Where to place it.
+- Whether separate environments need separate secrets.
+- How to rotate it.
+- How to avoid exposing it in Git.
+- How to prevent frontend exposure.
+
+Never expose backend secrets through frontend environment variables.
+
+Never print secret values in logs.
+
+Never request actual user secrets in chat.
+
+### 5.5 Environment Validation
+
+Implement startup validation for required environment variables.
+
+If a required variable is missing:
+- Display a clear error message.
+- Identify the missing variable name.
+- Explain where configuration instructions are documented.
+- Stop unsafe application initialization.
+
+Optional services must not prevent the application from starting when they are not required.
+
+---
+
+## 6. FREE-FIRST DEVELOPMENT POLICY
+
+The initial project must prioritize free and open-source tools where practical.
+
+Before choosing an external service:
+
+1. Evaluate local alternatives.
+2. Evaluate open-source alternatives.
+3. Check free-tier availability.
+4. Check usage limits.
+5. Check commercial-use licensing.
+6. Check account and billing requirements.
+7. Estimate operational costs.
+8. Document the decision.
+
+Do not select a paid service without explaining why it is necessary.
+
+Prefer local-first development for:
+- Computer Vision.
+- Image preprocessing.
+- Baseline inference.
+- Dataset preparation.
+- Local development database.
+- Testing.
+
+Cloud resources may be optional for heavier training or deployment.
+
+Do not sacrifice security, data quality, or architectural correctness merely to avoid costs.
+
+---
+
+## 7. CODING AND IMPLEMENTATION RULES
+
+Follow these engineering rules throughout the project:
+
+1. Write modular, maintainable code.
+2. Use clear naming conventions.
+3. Apply separation of concerns.
+4. Use configuration-driven development.
+5. Validate all external inputs.
+6. Implement centralized error handling.
+7. Use structured logging.
+8. Avoid hardcoded secrets.
+9. Avoid unnecessary dependencies.
+10. Write unit tests.
+11. Write integration tests.
+12. Document public APIs.
+13. Maintain database migration history.
+14. Use type checking and linting.
+15. Handle loading, empty, error, and success UI states.
+16. Add appropriate security checks.
+17. Avoid duplicate implementations.
+18. Keep frontend and backend contracts consistent.
+19. Maintain model and dataset versioning.
+20. Do not use placeholder implementations for mandatory features while marking them complete.
+
+For every module, provide:
+- Purpose.
+- Input.
+- Output.
+- Dependencies.
+- Error handling.
+- Security considerations.
+- Tests.
+- Acceptance criteria.
+
+Do not silently change established architecture decisions. If a change is necessary, create or update an ADR with the reason and impact.
+
+---
+
+## 8. STAGE COMPLETION GATE
+
+At the end of every stage, stop and perform a completion review.
+
+Generate a stage report containing:
+
+1. Stage name.
+2. Planned tasks.
+3. Completed tasks.
+4. Pending tasks.
+5. Files created or modified.
+6. Dependencies installed.
+7. Commands executed.
+8. Tests executed.
+9. Test results.
+10. Known issues.
+11. Security considerations.
+12. Acceptance criteria results.
+13. Actual progress percentage.
+14. Next stage prerequisites.
+
+Do not proceed to dependent stages if critical acceptance criteria fail.
+
+For non-critical blockers, document the issue and explain whether work can safely continue.
+
+Do not hide errors.
+
+Do not claim successful execution when a command or test has not actually run.
+
+---
+
+## 9. AUTOMATED QUALITY GATES
+
+Introduce appropriate quality checks throughout development.
+
+Examples:
+
+- Python linting and formatting.
+- Python type checking.
+- Frontend linting.
+- Frontend type checking.
+- Backend unit tests.
+- API integration tests.
+- Database migration validation.
+- AI model evaluation.
+- Dependency vulnerability scanning.
+- Secret scanning.
+- Build verification.
+- End-to-end tests.
+
+Select tools based on the finalized stack.
+
+Run relevant checks before marking a stage VERIFIED.
+
+Keep test results and known limitations documented.
+
+---
+
+## 10. ERROR RECOVERY AND CONTINUITY
+
+When an error occurs:
+
+1. Reproduce it.
+2. Inspect logs.
+3. Identify the root cause.
+4. Apply a minimal, appropriate fix.
+5. Add or update a regression test.
+6. Run the relevant tests again.
+7. Document the resolution.
+
+Do not randomly modify unrelated files.
+
+Do not delete working code to hide an error.
+
+If blocked by unavailable API access, hardware, datasets, or credentials:
+- Document the blocker.
+- Provide setup instructions.
+- Implement a safe mock or local alternative where appropriate.
+- Clearly label simulated functionality.
+- Continue independent tasks where possible.
+
+Do not represent simulated functionality as a real industrial integration.
+
+---
+
+## 11. FINAL 100% COMPLETION REQUIREMENTS
+
+The project may be marked 100% only after all mandatory deliverables have been verified.
+
+Final requirements include:
+
+- Complete BRD and user stories.
+- Approved architecture baseline.
+- Verified dataset provenance and licensing.
+- Complete environment setup documentation.
+- Working backend.
+- Working frontend.
+- Integrated database.
+- Functional AI/ML pipeline.
+- Implemented mandatory business workflows.
+- Authentication and authorization.
+- Auditability.
+- Automated test coverage for critical workflows.
+- Integration testing.
+- Security validation.
+- Deployment configuration.
+- Operational documentation.
+- Final project audit.
+
+Any feature that is not implemented or validated must remain marked as incomplete.
+
+Do not confuse a portfolio-grade validated implementation with a certified industrial production deployment. Real-factory readiness requires equipment integration, site validation, operational testing, and applicable safety assessments.
+
+---
+
+## 12. FINAL RESPONSE FORMAT
+
+Whenever you finish a work session, provide:
+
+**Current Progress:** X%
+
+**Current Stage:** Stage N
+
+**Completed:**
+- Verified tasks.
+
+**In Progress:**
+- Current tasks.
+
+**Blocked:**
+- Actual blockers.
+
+**Files Updated:**
+- Relevant file paths.
+
+**Tests:**
+- Commands executed and actual results.
+
+**Next Action:**
+- Exact next task.
+
+**Required User Action:**
+- Only if user involvement is necessary, such as creating an external account or supplying authorized access.
+
+Keep PROJECT_PROGRESS.md and DEVELOPMENT_LOG.md synchronized with the actual repository state.
+
+---
+
+# NON-NEGOTIABLE FINAL INSTRUCTION
+
+Start at 0%.
+
+Understand the complete ForgeSight AI project before implementation.
+
+Build it progressively from the foundation to the final deployable application.
+
+Maintain persistent progress from 0 to 100%.
+
+Generate all required documentation, source files, environment examples, setup instructions, architecture diagrams, implementation, tests, and deployment configuration.
+
+Work carefully, stage by stage.
+
+Never skip requirements.
+
+Never fabricate research, API credentials, test results, or completion status.
+
+Never mark unimplemented functionality as completed.
+
+**Your objective is not merely to generate a project structure. Your objective is to engineer, implement, validate, document, and deliver ForgeSight AI from zero to a verified 100% completion state.**
+
+
+
+_______________
+database : Set up Neon for this app by following https://neon.com/get-started/prompt.md
+
+Link it to my Neon project jolly-sky-89137323 in organization org-ancient-hat-47823506. Use your own agent id.
