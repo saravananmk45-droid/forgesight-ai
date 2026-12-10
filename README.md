@@ -1,4 +1,4 @@
-# ForgeSight AI
+﻿# ForgeSight AI
 
 **Industrial visual quality intelligence — M1 local prototype**
 
