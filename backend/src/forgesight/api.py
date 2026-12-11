@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import uuid4
 
 from fastapi import (
@@ -17,16 +17,18 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import Select, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import Select, asc, delete, desc, func, or_, select, text, update
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
 from forgesight.config import Settings, get_settings
@@ -40,11 +42,13 @@ from forgesight.models import (
     ProcessMeasurement,
     ProcessMeasurementAssociation,
     Review,
+    RevokedSession,
 )
 from forgesight.schemas import (
     AssetCreate,
     AssetRead,
     InspectionRead,
+    InspectionSummaryRead,
     LoginRequest,
     PredictionRead,
     ProcessMeasurementAssociationCreate,
@@ -55,7 +59,13 @@ from forgesight.schemas import (
     ReviewCreate,
     ReviewRead,
 )
-from forgesight.security import COOKIE_NAME, issue_session, require_session, verify_secret
+from forgesight.security import (
+    COOKIE_NAME,
+    CSRF_COOKIE_NAME,
+    issue_session,
+    require_session,
+    verify_secret,
+)
 
 # Register table definitions before create_all is called.
 _ = (
@@ -66,6 +76,7 @@ _ = (
     ProcessMeasurement,
     ProcessMeasurementAssociation,
     Review,
+    RevokedSession,
 )
 
 router = APIRouter(prefix="/api/v1")
@@ -102,14 +113,127 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=app.state.settings.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-ForgeSight-CSRF"],
     )
     app.include_router(router)
+
+    def custom_openapi() -> dict[str, Any]:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        error_schema = {
+            "type": "object",
+            "properties": {"detail": {"type": "string"}},
+            "required": ["detail"],
+        }
+        documented_errors = {
+            ("/api/v1/health", "get"): {
+                "503": "Database health check failed",
+            },
+            ("/api/v1/auth/login", "post"): {
+                "401": "API key is invalid",
+                "503": "Authentication state could not be persisted",
+            },
+            ("/api/v1/assets", "post"): {
+                "409": "An asset with this scoped identifier already exists",
+            },
+            ("/api/v1/inspections/{inspection_id}", "get"): {
+                "404": "Inspection was not found",
+            },
+            ("/api/v1/inspections/{inspection_id}/image", "get"): {
+                "404": "Inspection or stored image was not found",
+            },
+            ("/api/v1/inspections/{inspection_id}/reviews", "post"): {
+                "404": "Inspection was not found",
+            },
+        }
+        paths = schema.get("paths", {})
+        for path, path_item in paths.items():
+            for method, operation in path_item.items():
+                if method not in {"get", "post", "put", "patch", "delete"}:
+                    continue
+                responses = operation.setdefault("responses", {})
+                for code, description in documented_errors.get((path, method), {}).items():
+                    responses.setdefault(
+                        code,
+                        {
+                            "description": description,
+                            "content": {"application/json": {"schema": error_schema}},
+                        },
+                    )
+                if not operation.get("security"):
+                    continue
+                responses.setdefault(
+                    "401",
+                    {
+                        "description": "Session cookie is missing, invalid or expired",
+                        "content": {"application/json": {"schema": error_schema}},
+                    },
+                )
+                responses.setdefault(
+                    "503",
+                    {
+                        "description": "Session validation or logout persistence is unavailable",
+                        "content": {"application/json": {"schema": error_schema}},
+                    },
+                )
+                if method in {"post", "put", "patch", "delete"}:
+                    responses.setdefault(
+                        "403",
+                        {
+                            "description": "Request origin or CSRF validation failed",
+                            "content": {"application/json": {"schema": error_schema}},
+                        },
+                    )
+                    parameters = operation.setdefault("parameters", [])
+                    documented_parameters = {
+                        (parameter.get("name"), parameter.get("in"))
+                        for parameter in parameters
+                    }
+                    for name, location, description in (
+                        (
+                            CSRF_COOKIE_NAME,
+                            "cookie",
+                            "CSRF token paired with the signed session cookie",
+                        ),
+                        (
+                            "X-ForgeSight-CSRF",
+                            "header",
+                            "Must match the session-bound CSRF cookie",
+                        ),
+                    ):
+                        if (name, location) not in documented_parameters:
+                            parameters.append(
+                                {
+                                    "name": name,
+                                    "in": location,
+                                    "required": True,
+                                    "description": description,
+                                    "schema": {"type": "string"},
+                                }
+                            )
+        app.openapi_schema = schema
+        return schema
+
+    cast(Any, app).openapi = custom_openapi
     return app
 
 
 @router.get("/health")
-def health(request: Request) -> dict[str, str]:
+def health(request: Request, session: SessionDep) -> dict[str, str]:
+    try:
+        session.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        logger.exception("Health check database query failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable",
+        ) from exc
     return {
         "status": "ok",
         "service": "forgesight-api",
@@ -122,19 +246,38 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict[s
     settings: Settings = request.app.state.settings
     if not verify_secret(payload.api_key, settings):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-    with request.app.state.session_factory.begin() as session:
-        session.add(
-            AuditEvent(
-                tenant_id=settings.tenant_id,
-                actor="local-operator",
-                action="auth.login",
-                target_id="local-session",
+    try:
+        with request.app.state.session_factory.begin() as session:
+            session.execute(
+                delete(RevokedSession).where(RevokedSession.expires_at <= datetime.now(UTC))
             )
-        )
+            session.add(
+                AuditEvent(
+                    tenant_id=settings.tenant_id,
+                    actor="local-operator",
+                    action="auth.login",
+                    target_id="local-session",
+                )
+            )
+    except SQLAlchemyError as exc:
+        logger.exception("Could not persist login audit or prune expired session markers")
+        raise HTTPException(
+            status_code=503, detail="Authentication service is temporarily unavailable"
+        ) from exc
+    session_token, csrf_token = issue_session(settings)
     response.set_cookie(
         key=COOKIE_NAME,
-        value=issue_session(settings),
+        value=session_token,
         httponly=True,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=8 * 60 * 60,
+        path="/",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=csrf_token,
+        httponly=False,
         secure=settings.app_env == "production",
         samesite="strict",
         max_age=8 * 60 * 60,
@@ -148,6 +291,13 @@ def logout(
     request: Request, response: Response, session: SessionDep, actor: AuthDep
 ) -> dict[str, str]:
     session.add(
+        RevokedSession(
+            session_id=request.state.session_id,
+            tenant_id=request.app.state.settings.tenant_id,
+            expires_at=request.state.session_expires_at,
+        )
+    )
+    session.add(
         AuditEvent(
             tenant_id=request.app.state.settings.tenant_id,
             actor=actor,
@@ -155,14 +305,40 @@ def logout(
             target_id="local-session",
         )
     )
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        try:
+            existing_revocation = session.get(RevokedSession, request.state.session_id)
+        except SQLAlchemyError as lookup_error:
+            raise HTTPException(
+                status_code=503, detail="Logout state could not be confirmed; retry"
+            ) from lookup_error
+        if (
+            existing_revocation is None
+            or existing_revocation.tenant_id != request.app.state.settings.tenant_id
+        ):
+            raise HTTPException(
+                status_code=503, detail="Logout state could not be confirmed; retry"
+            ) from exc
+    except SQLAlchemyError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=503, detail="Logout could not be persisted; retry"
+        ) from exc
     response.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="strict")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/", httponly=False, samesite="strict")
     return {"status": "logged_out"}
 
 
 @router.get("/auth/session")
-def session_status(actor: AuthDep) -> dict[str, str]:
-    return {"status": "authenticated", "actor": actor}
+def session_status(request: Request, actor: AuthDep) -> dict[str, str]:
+    return {
+        "status": "authenticated",
+        "actor": actor,
+        "tenant_id": request.app.state.settings.tenant_id,
+    }
 
 
 @router.get("/model")
@@ -232,6 +408,15 @@ def _measurement_read(row: ProcessMeasurement, asset_external_id: str) -> Proces
     "/assets/{asset_external_id}/measurements",
     response_model=ProcessMeasurementRead,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {
+            "model": ProcessMeasurementRead,
+            "description": "Exact replay returns the previously persisted measurement",
+        },
+        404: {"description": "Registered asset was not found"},
+        409: {"description": "Source identity was reused with conflicting values"},
+        503: {"description": "Transient persistence failure; retry the same source identity"},
+    },
 )
 def create_process_measurement(
     asset_external_id: str,
@@ -316,20 +501,53 @@ def create_process_measurement(
         session.commit()
     except IntegrityError as exc:
         session.rollback()
-        duplicate = session.scalar(
-            select(ProcessMeasurement).where(
-                ProcessMeasurement.tenant_id == tenant_id,
-                ProcessMeasurement.asset_id == asset.id,
-                ProcessMeasurement.source_system == payload.source_system,
-                ProcessMeasurement.source_id == payload.source_id,
-                ProcessMeasurement.parameter == payload.parameter,
+        try:
+            duplicate = session.scalar(
+                select(ProcessMeasurement).where(
+                    ProcessMeasurement.tenant_id == tenant_id,
+                    ProcessMeasurement.asset_id == asset.id,
+                    ProcessMeasurement.source_system == payload.source_system,
+                    ProcessMeasurement.source_id == payload.source_id,
+                    ProcessMeasurement.parameter == payload.parameter,
+                )
             )
-        )
+        except SQLAlchemyError as lookup_error:
+            logger.exception("Could not verify a concurrent measurement retry")
+            raise HTTPException(
+                status_code=503,
+                detail="Measurement outcome is unknown. Retry with the same source event identity.",
+            ) from lookup_error
         if duplicate is not None and _measurement_matches(duplicate, payload):
             response.status_code = status.HTTP_200_OK
             return _measurement_read(duplicate, asset.external_id)
         raise HTTPException(
             status_code=409, detail="Source ID was already used for another reading"
+        ) from exc
+    except SQLAlchemyError as exc:
+        session.rollback()
+        try:
+            duplicate = session.scalar(
+                select(ProcessMeasurement).where(
+                    ProcessMeasurement.tenant_id == tenant_id,
+                    ProcessMeasurement.asset_id == asset.id,
+                    ProcessMeasurement.source_system == payload.source_system,
+                    ProcessMeasurement.source_id == payload.source_id,
+                    ProcessMeasurement.parameter == payload.parameter,
+                )
+            )
+        except SQLAlchemyError as lookup_error:
+            logger.exception("Could not determine whether a measurement was persisted")
+            raise HTTPException(
+                status_code=503,
+                detail="Measurement outcome is unknown. Retry with the same source event identity.",
+            ) from lookup_error
+        if duplicate is not None and _measurement_matches(duplicate, payload):
+            response.status_code = status.HTTP_200_OK
+            return _measurement_read(duplicate, asset.external_id)
+        logger.exception("Measurement persistence failed; source event may be safely retried")
+        raise HTTPException(
+            status_code=503,
+            detail="Measurement was not confirmed. Retry with the same source event identity.",
         ) from exc
     session.refresh(row)
     return _measurement_read(row, asset.external_id)
@@ -348,7 +566,9 @@ def _measurement_matches(row: ProcessMeasurement, payload: ProcessMeasurementCre
 
 
 @router.get(
-    "/assets/{asset_external_id}/measurements", response_model=list[ProcessMeasurementRead]
+    "/assets/{asset_external_id}/measurements",
+    response_model=list[ProcessMeasurementRead],
+    responses={404: {"description": "Registered asset was not found"}},
 )
 def list_process_measurements(
     asset_external_id: str,
@@ -395,6 +615,7 @@ def _measurement_association_read(
 @router.get(
     "/inspections/{inspection_id}/measurement-associations",
     response_model=list[ProcessMeasurementAssociationRead],
+    responses={404: {"description": "Inspection was not found"}},
 )
 def list_measurement_associations(
     inspection_id: str,
@@ -440,6 +661,15 @@ def list_measurement_associations(
     "/inspections/{inspection_id}/measurement-associations",
     response_model=ProcessMeasurementAssociationRead,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {
+            "model": ProcessMeasurementAssociationRead,
+            "description": "Exact replay returns the existing active association",
+        },
+        404: {"description": "Inspection or measurement was not found"},
+        409: {"description": "Association identity conflicts with its existing state"},
+        503: {"description": "Transient persistence failure; retry the same association request"},
+    },
 )
 def create_measurement_association(
     inspection_id: str,
@@ -498,6 +728,7 @@ def create_measurement_association(
         tenant_id=tenant_id,
         inspection_id=inspection.id,
         measurement_id=measurement.id,
+        measurement=measurement,
         basis="operator_asserted",
         reason=payload.reason,
         actor=actor,
@@ -516,19 +747,29 @@ def create_measurement_association(
         session.commit()
     except IntegrityError as exc:
         session.rollback()
-        duplicate = session.scalar(
-            select(ProcessMeasurementAssociation)
-            .options(
-                joinedload(ProcessMeasurementAssociation.measurement).joinedload(
-                    ProcessMeasurement.asset
+        try:
+            duplicate = session.scalar(
+                select(ProcessMeasurementAssociation)
+                .options(
+                    joinedload(ProcessMeasurementAssociation.measurement).joinedload(
+                        ProcessMeasurement.asset
+                    )
+                )
+                .where(
+                    ProcessMeasurementAssociation.tenant_id == tenant_id,
+                    ProcessMeasurementAssociation.inspection_id == inspection.id,
+                    ProcessMeasurementAssociation.measurement_id == measurement.id,
                 )
             )
-            .where(
-                ProcessMeasurementAssociation.tenant_id == tenant_id,
-                ProcessMeasurementAssociation.inspection_id == inspection.id,
-                ProcessMeasurementAssociation.measurement_id == measurement.id,
-            )
-        )
+        except SQLAlchemyError as lookup_error:
+            logger.exception("Could not verify a concurrent measurement association")
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Association outcome is unknown. Retry with the same inspection, "
+                    "reading, and reason."
+                ),
+            ) from lookup_error
         if (
             duplicate is not None
             and duplicate.status == "active"
@@ -536,8 +777,56 @@ def create_measurement_association(
         ):
             response.status_code = status.HTTP_200_OK
             return _measurement_association_read(duplicate)
+        if duplicate is not None:
+            raise HTTPException(
+                status_code=409, detail="Association conflicts with an existing record"
+            ) from exc
         raise HTTPException(
-            status_code=409, detail="Association conflicts with an existing record"
+            status_code=503,
+            detail=(
+                "Association was not confirmed. Retry with the same inspection, "
+                "reading, and reason."
+            ),
+        ) from exc
+    except SQLAlchemyError as exc:
+        session.rollback()
+        try:
+            duplicate = session.scalar(
+                select(ProcessMeasurementAssociation)
+                .options(
+                    joinedload(ProcessMeasurementAssociation.measurement).joinedload(
+                        ProcessMeasurement.asset
+                    )
+                )
+                .where(
+                    ProcessMeasurementAssociation.tenant_id == tenant_id,
+                    ProcessMeasurementAssociation.inspection_id == inspection.id,
+                    ProcessMeasurementAssociation.measurement_id == measurement.id,
+                )
+            )
+        except SQLAlchemyError as lookup_error:
+            logger.exception("Could not determine whether an association was persisted")
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Association outcome is unknown. Retry with the same inspection, "
+                    "reading, and reason."
+                ),
+            ) from lookup_error
+        if (
+            duplicate is not None
+            and duplicate.status == "active"
+            and duplicate.reason == payload.reason
+        ):
+            response.status_code = status.HTTP_200_OK
+            return _measurement_association_read(duplicate)
+        logger.exception("Measurement association persistence failed")
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Association was not confirmed. Retry with the same inspection, "
+                "reading, and reason."
+            ),
         ) from exc
     session.refresh(association)
     return _measurement_association_read(association)
@@ -546,12 +835,18 @@ def create_measurement_association(
 @router.post(
     "/inspections/{inspection_id}/measurement-associations/{association_id}/retract",
     response_model=ProcessMeasurementAssociationRead,
+    responses={
+        404: {"description": "Inspection or association was not found"},
+        409: {"description": "Association is already retracted with a different reason"},
+        503: {"description": "Transient persistence failure; retry the same retraction request"},
+    },
 )
 def retract_measurement_association(
     inspection_id: str,
     association_id: str,
     payload: ProcessMeasurementAssociationRetraction,
     request: Request,
+    response: Response,
     session: SessionDep,
     actor: AuthDep,
 ) -> ProcessMeasurementAssociationRead:
@@ -583,23 +878,94 @@ def retract_measurement_association(
         raise HTTPException(status_code=404, detail="Measurement association not found")
     if association.status == "retracted":
         if association.retracted_reason == payload.reason:
+            response.status_code = status.HTTP_200_OK
             return _measurement_association_read(association)
         raise HTTPException(status_code=409, detail="Association is already retracted")
 
-    association.status = "retracted"
-    association.retracted_at = datetime.now(UTC)
-    association.retracted_reason = payload.reason
-    association.retracted_by = actor
-    session.add(
-        AuditEvent(
-            tenant_id=tenant_id,
-            actor=actor,
-            action="measurement.association.retracted",
-            target_id=association.id,
+    retracted_at = datetime.now(UTC)
+    try:
+        changed_id = session.execute(
+            update(ProcessMeasurementAssociation)
+            .where(
+                ProcessMeasurementAssociation.id == association.id,
+                ProcessMeasurementAssociation.tenant_id == tenant_id,
+                ProcessMeasurementAssociation.status == "active",
+            )
+            .values(
+                status="retracted",
+                retracted_at=retracted_at,
+                retracted_reason=payload.reason,
+                retracted_by=actor,
+            )
+            .execution_options(synchronize_session="fetch")
+            .returning(ProcessMeasurementAssociation.id)
+        ).scalar_one_or_none()
+        if changed_id is None:
+            session.rollback()
+            current = session.scalar(
+                select(ProcessMeasurementAssociation)
+                .options(
+                    joinedload(ProcessMeasurementAssociation.measurement).joinedload(
+                        ProcessMeasurement.asset
+                    )
+                )
+                .where(
+                    ProcessMeasurementAssociation.id == association.id,
+                    ProcessMeasurementAssociation.tenant_id == tenant_id,
+                )
+            )
+            if current is None:
+                raise HTTPException(status_code=404, detail="Measurement association not found")
+            if current.status == "retracted" and current.retracted_reason == payload.reason:
+                response.status_code = status.HTTP_200_OK
+                return _measurement_association_read(current)
+            raise HTTPException(status_code=409, detail="Association is already retracted")
+        session.add(
+            AuditEvent(
+                tenant_id=tenant_id,
+                actor=actor,
+                action="measurement.association.retracted",
+                target_id=association.id,
+            )
         )
-    )
-    session.commit()
-    session.refresh(association)
+        session.refresh(association)
+        session.commit()
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        session.rollback()
+        try:
+            current = session.scalar(
+                select(ProcessMeasurementAssociation)
+                .options(
+                    joinedload(ProcessMeasurementAssociation.measurement).joinedload(
+                        ProcessMeasurement.asset
+                    )
+                )
+                .where(
+                    ProcessMeasurementAssociation.id == association.id,
+                    ProcessMeasurementAssociation.tenant_id == tenant_id,
+                )
+            )
+        except SQLAlchemyError as lookup_error:
+            logger.exception("Could not verify a measurement association retraction")
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Retraction outcome is unknown. Retry with the same association ID "
+                    "and reason."
+                ),
+            ) from lookup_error
+        if current is not None and current.status == "retracted":
+            if current.retracted_reason == payload.reason:
+                response.status_code = status.HTTP_200_OK
+                return _measurement_association_read(current)
+            raise HTTPException(status_code=409, detail="Association is already retracted") from exc
+        logger.exception("Measurement association retraction was not persisted")
+        raise HTTPException(
+            status_code=503,
+            detail="Retraction was not confirmed. Retry with the same association ID and reason.",
+        ) from exc
     return _measurement_association_read(association)
 
 
@@ -645,9 +1011,24 @@ def _inspection_response(inspection: Inspection) -> InspectionRead:
     )
 
 
-@router.post("/inspections", response_model=InspectionRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/inspections",
+    response_model=InspectionRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {
+            "model": InspectionRead,
+            "description": "Exact source-event replay returns the stored inspection",
+        },
+        404: {"description": "Registered asset was not found"},
+        409: {"description": "Source observation identity conflicts with an existing inspection"},
+        413: {"description": "Image is empty or exceeds the configured size limit"},
+        503: {"description": "Transient persistence failure; retry with the same source identity"},
+    },
+)
 async def create_inspection(
     request: Request,
+    response: Response,
     session: SessionDep,
     _actor: AuthDep,
     asset_external_id: Annotated[str, Form(min_length=1, max_length=100)],
@@ -719,6 +1100,7 @@ async def create_inspection(
                 status_code=409,
                 detail="Source observation ID was already used with different content",
             )
+        response.status_code = status.HTTP_200_OK
         return _inspection_response(existing)
     relative_path = (
         Path("tenants") / settings.tenant_id / "inspections" / f"{inspection_id}{extension}"
@@ -802,9 +1184,18 @@ async def create_inspection(
             and existing.product_code == product_code
             and existing.batch_id == batch_id
         ):
+            response.status_code = status.HTTP_200_OK
             return _inspection_response(existing)
         raise HTTPException(
             status_code=409, detail="Source observation ID conflicts with an existing record"
+        ) from exc
+    except SQLAlchemyError as exc:
+        session.rollback()
+        absolute_path.unlink(missing_ok=True)
+        logger.exception("Inspection persistence failed; caller may safely retry the source ID")
+        raise HTTPException(
+            status_code=503,
+            detail="Inspection could not be persisted. Retry using the same source observation ID.",
         ) from exc
     except Exception:
         session.rollback()
@@ -834,16 +1225,84 @@ def _inspection_query(
 
 @router.get("/inspections", response_model=list[InspectionRead])
 def list_inspections(
-    request: Request, session: SessionDep, _actor: AuthDep, limit: int = 50
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    _actor: AuthDep,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    search: str | None = Query(default=None, min_length=1, max_length=200),
+    status_filter: Literal[
+        "not_evaluated", "normal_pattern_review", "anomaly_review", "inference_error"
+    ] | None = Query(default=None, alias="status"),
+    asset_external_id: str | None = Query(default=None, min_length=1, max_length=100),
+    sort_by: Literal["created_at", "status", "source_id"] = "created_at",
+    sort_order: Literal["asc", "desc"] = "desc",
 ) -> list[InspectionRead]:
-    if not 1 <= limit <= 200:
-        raise HTTPException(status_code=422, detail="limit must be between 1 and 200")
+    tenant_id = request.app.state.settings.tenant_id
+    filters = [Inspection.tenant_id == tenant_id]
+    if status_filter is not None:
+        filters.append(Inspection.status == status_filter)
+    if asset_external_id is not None:
+        filters.append(
+            Inspection.asset_id.in_(
+                select(Asset.id).where(
+                    Asset.tenant_id == tenant_id, Asset.external_id == asset_external_id
+                )
+            )
+        )
+    if search is not None:
+        escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        filters.append(
+            or_(
+                Inspection.source_id.ilike(pattern, escape="\\"),
+                Inspection.product_code.ilike(pattern, escape="\\"),
+                Inspection.batch_id.ilike(pattern, escape="\\"),
+                Inspection.status.ilike(pattern, escape="\\"),
+                Inspection.asset_id.in_(
+                    select(Asset.id).where(
+                        Asset.tenant_id == tenant_id,
+                        Asset.external_id.ilike(pattern, escape="\\"),
+                    )
+                ),
+            )
+        )
+    total = session.scalar(select(func.count()).select_from(Inspection).where(*filters)) or 0
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["Cache-Control"] = "private, no-store"
+    sort_columns = {
+        "created_at": Inspection.created_at,
+        "status": Inspection.status,
+        "source_id": Inspection.source_id,
+    }
+    order = asc if sort_order == "asc" else desc
     rows = session.scalars(
-        _inspection_query(session, request.app.state.settings.tenant_id)
-        .order_by(Inspection.created_at.desc())
+        _inspection_query(session, tenant_id)
+        .where(*filters)
+        .order_by(order(sort_columns[sort_by]), Inspection.id.asc())
+        .offset(offset)
         .limit(limit)
     ).unique()
     return [_inspection_response(row) for row in rows]
+
+
+@router.get("/inspections/summary", response_model=InspectionSummaryRead)
+def inspection_summary(
+    request: Request, session: SessionDep, _actor: AuthDep
+) -> InspectionSummaryRead:
+    rows = session.execute(
+        select(Inspection.status, func.count())
+        .where(Inspection.tenant_id == request.app.state.settings.tenant_id)
+        .group_by(Inspection.status)
+    ).all()
+    by_status = {inspection_status: count for inspection_status, count in rows}
+    total = sum(by_status.values())
+    return InspectionSummaryRead(
+        total=total,
+        needs_review=total - by_status.get("normal_pattern_review", 0),
+        by_status=by_status,
+    )
 
 
 @router.get("/inspections/{inspection_id}", response_model=InspectionRead)

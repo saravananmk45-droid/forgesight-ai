@@ -1,10 +1,16 @@
 """Validated API request and response schemas."""
 
+import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+RFC3339_TIMESTAMP = re.compile(
+    r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})\Z"
+)
 
 
 class AssetCreate(BaseModel):
@@ -30,7 +36,14 @@ class ProcessMeasurementCreate(BaseModel):
     # A decimal string avoids an implicit binary-float round trip at the API boundary.
     value: str = Field(min_length=1, max_length=64)
     unit: str = Field(min_length=1, max_length=40)
-    observed_at: str = Field(min_length=20, max_length=40)
+    observed_at: str = Field(
+        min_length=20,
+        max_length=40,
+        description=(
+            "RFC 3339 timestamp with an explicit UTC offset and no more than six fractional "
+            "second digits (database timestamp precision is microseconds)."
+        ),
+    )
     quality_flag: Literal["valid", "estimated", "suspect", "invalid", "unknown"]
 
     @field_validator("value")
@@ -61,6 +74,10 @@ class ProcessMeasurementCreate(BaseModel):
     @field_validator("observed_at")
     @classmethod
     def require_explicit_source_timezone(cls, value: str) -> str:
+        if not RFC3339_TIMESTAMP.fullmatch(value):
+            raise ValueError(
+                "observed_at must be RFC 3339 with at most six fractional-second digits"
+            )
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
@@ -159,6 +176,12 @@ class InspectionRead(BaseModel):
     status: str
     created_at: datetime
     prediction: PredictionRead | None = None
+
+
+class InspectionSummaryRead(BaseModel):
+    total: int
+    needs_review: int
+    by_status: dict[str, int]
 
 
 class ReviewRead(BaseModel):

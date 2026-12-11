@@ -6,18 +6,22 @@ from alembic import context
 from dotenv import load_dotenv
 from sqlalchemy import engine_from_config, pool
 
-from forgesight.db import Base
+from forgesight.db import Base, normalize_database_url
 from forgesight import models  # noqa: F401 — registers model metadata
 
 config = context.config
 project_root = Path(__file__).resolve().parents[2]
+load_dotenv(project_root / ".env.local")
 load_dotenv(project_root / ".env")
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-database_url = os.environ.get("DATABASE_URL")
+# Neon supplies a pooled URL for app traffic and a direct URL for migrations.
+# Prefer the direct URL here; other deployments can continue to use DATABASE_URL.
+database_url = os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL")
 if database_url:
-    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+    normalized_url = normalize_database_url(database_url)
+    config.set_main_option("sqlalchemy.url", normalized_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

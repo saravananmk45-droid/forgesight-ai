@@ -1,14 +1,19 @@
 """Process measurement API contract and provenance tests."""
 
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from forgesight.api import create_app
 from forgesight.config import Settings
+from forgesight.security import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 
 TEST_KEY = "test-only-secret-0123456789abcdef0123456789"
 
@@ -31,6 +36,7 @@ def client(tmp_path: Path):
 def login(client: TestClient) -> None:
     response = client.post("/api/v1/auth/login", json={"api_key": TEST_KEY})
     assert response.status_code == 200
+    client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME, "")
 
 
 def create_asset(client: TestClient) -> dict:
@@ -120,6 +126,64 @@ def test_measurement_replay_is_idempotent_and_conflicts_are_rejected(
     assert conflict.status_code == 409
 
 
+def test_concurrent_measurement_replays_and_conflicts_are_retry_safe(client: TestClient) -> None:
+    login(client)
+    create_asset(client)
+    endpoint = "/api/v1/assets/WS-01/measurements"
+
+    def concurrent_posts(payloads: list[dict[str, str]]):
+        gate = Barrier(2)
+
+        def post(payload: dict[str, str]):
+            gate.wait()
+            return client.post(endpoint, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return list(pool.map(post, payloads))
+
+    identical = concurrent_posts([reading(), reading()])
+    assert sorted(response.status_code for response in identical) in ([200, 201], [201, 503])
+    if any(response.status_code == 503 for response in identical):
+        assert client.post(endpoint, json=reading()).status_code == 200
+    assert len(client.get(endpoint).json()) == 1
+
+    conflict_payloads = [
+        reading(source_id="conflict-event", value="10.1"),
+        reading(source_id="conflict-event", value="11.2"),
+    ]
+    conflicting = concurrent_posts(conflict_payloads)
+    assert sorted(response.status_code for response in conflicting) in ([201, 409], [201, 503])
+    if any(response.status_code == 503 for response in conflicting):
+        loser = next(
+            payload
+            for payload, response in zip(conflict_payloads, conflicting, strict=True)
+            if response.status_code == 503
+        )
+        assert client.post(endpoint, json=loser).status_code == 409
+    assert len(client.get(endpoint).json()) == 2
+
+
+def test_measurement_commit_failure_returns_retryable_response(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    login(client)
+    create_asset(client)
+    endpoint = "/api/v1/assets/WS-01/measurements"
+
+    def fail_commit(_session: Session) -> None:
+        raise SQLAlchemyError("injected commit failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Session, "commit", fail_commit)
+        failed = client.post(endpoint, json=reading())
+
+    assert failed.status_code == 503
+    assert "Retry with the same source event identity" in failed.json()["detail"]
+    retry = client.post(endpoint, json=reading())
+    assert retry.status_code == 201
+    assert len(client.get(endpoint).json()) == 1
+
+
 def test_one_source_event_can_carry_multiple_parameters(client: TestClient) -> None:
     login(client)
     create_asset(client)
@@ -144,6 +208,63 @@ def test_bad_time_numeric_value_and_missing_unit_are_rejected(client: TestClient
     assert client.post(endpoint, json=reading(value="Infinity")).status_code == 422
     assert client.post(endpoint, json=reading(unit="")).status_code == 422
     assert client.post(endpoint, json=reading(quality_flag="bad")).status_code == 422
+
+
+def test_decimal_precision_and_magnitude_limits_are_enforced(client: TestClient) -> None:
+    login(client)
+    create_asset(client)
+    endpoint = "/api/v1/assets/WS-01/measurements"
+    accepted_values = [
+        "12345678901234567890123456789012345678",
+        "0.123456789012345678",
+        "-99999999999999999999999999999999999999",
+    ]
+    for index, value in enumerate(accepted_values):
+        response = client.post(
+            endpoint, json=reading(source_id=f"boundary-valid-{index}", value=value)
+        )
+        assert response.status_code == 201
+        assert response.json()["value"] == value
+
+    rejected_values = [
+        "100000000000000000000000000000000000000",
+        "0.1234567890123456789",
+        "123456789012345678901234567890123456789",
+        " 1.25",
+        "1.25 ",
+    ]
+    for index, value in enumerate(rejected_values):
+        response = client.post(
+            endpoint, json=reading(source_id=f"boundary-invalid-{index}", value=value)
+        )
+        assert response.status_code == 422
+
+
+def test_rfc3339_timestamp_precision_matches_database_resolution(client: TestClient) -> None:
+    login(client)
+    create_asset(client)
+    endpoint = "/api/v1/assets/WS-01/measurements"
+    accepted_timestamp = "2026-12-10T09:30:00.123456+05:30"
+    accepted = client.post(
+        endpoint,
+        json=reading(source_id="timestamp-microsecond-boundary", observed_at=accepted_timestamp),
+    )
+    assert accepted.status_code == 201
+    assert accepted.json()["observed_at"] == accepted_timestamp
+
+    rejected_timestamps = [
+        "2026-12-10 09:30:00+05:30",
+        "2026-12-10T09:30:00,123+05:30",
+        "2026-12-10T09:30:00.1234567+05:30",
+        "2026-12-10T09:30:00+05:30:15",
+        "2026-02-30T09:30:00Z",
+    ]
+    for index, observed_at in enumerate(rejected_timestamps):
+        response = client.post(
+            endpoint,
+            json=reading(source_id=f"timestamp-invalid-{index}", observed_at=observed_at),
+        )
+        assert response.status_code == 422
 
 
 def test_source_reported_unknown_quality_is_preserved_not_promoted(client: TestClient) -> None:
@@ -246,6 +367,97 @@ def test_association_retraction_preserves_reason_and_audit_history(client: TestC
         json={"measurement_id": measurement["id"], "reason": "Attempt to link again"},
     )
     assert relink.status_code == 409
+
+
+def test_concurrent_association_replay_and_retraction_have_single_winner(
+    client: TestClient,
+) -> None:
+    login(client)
+    create_asset(client)
+    inspection = create_inspection(client)
+    measurement = client.post("/api/v1/assets/WS-01/measurements", json=reading()).json()
+    endpoint = f"/api/v1/inspections/{inspection['id']}/measurement-associations"
+    payload = {"measurement_id": measurement["id"], "reason": "Confirmed against shift record"}
+
+    def race(url: str, bodies: list[dict[str, str]]):
+        gate = Barrier(2)
+
+        def post(body: dict[str, str]):
+            gate.wait()
+            return client.post(url, json=body)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return list(pool.map(post, bodies))
+
+    created = race(endpoint, [payload, payload])
+    assert sorted(response.status_code for response in created) in ([200, 201], [201, 503])
+    if any(response.status_code == 503 for response in created):
+        assert client.post(endpoint, json=payload).status_code == 200
+    association = client.get(endpoint).json()[0]
+    conflict_payloads = [payload, payload | {"reason": "A different assertion"}]
+    conflict_race = race(endpoint, conflict_payloads)
+    assert sorted(response.status_code for response in conflict_race) in ([200, 409], [200, 503])
+    if any(response.status_code == 503 for response in conflict_race):
+        changed = client.post(endpoint, json=payload | {"reason": "A different assertion"})
+        assert changed.status_code == 409
+
+    retract_url = f"{endpoint}/{association['id']}/retract"
+    retract_payloads = [{"reason": "Wrong inspection selected"}] * 2
+    retractions = race(retract_url, retract_payloads)
+    assert sorted(response.status_code for response in retractions) in ([200, 200], [200, 503])
+    if any(response.status_code == 503 for response in retractions):
+        assert client.post(retract_url, json=retract_payloads[0]).status_code == 200
+    conflicting_retractions = race(
+        retract_url,
+        [{"reason": "Wrong inspection selected"}, {"reason": "Another reason"}],
+    )
+    assert sorted(response.status_code for response in conflicting_retractions) in (
+        [200, 409],
+        [200, 503],
+    )
+    if any(response.status_code == 503 for response in conflicting_retractions):
+        assert client.post(retract_url, json={"reason": "Another reason"}).status_code == 409
+    final = client.get(endpoint).json()[0]
+    assert final["status"] == "retracted"
+    assert final["retracted_reason"] == "Wrong inspection selected"
+    audit_actions = [event["action"] for event in client.get("/api/v1/audit-events").json()]
+    assert audit_actions.count("measurement.association.created") == 1
+    assert audit_actions.count("measurement.association.retracted") == 1
+
+
+def test_association_commit_failures_are_retryable_without_duplicate_audit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    login(client)
+    create_asset(client)
+    inspection = create_inspection(client)
+    measurement = client.post("/api/v1/assets/WS-01/measurements", json=reading()).json()
+    endpoint = f"/api/v1/inspections/{inspection['id']}/measurement-associations"
+    payload = {"measurement_id": measurement["id"], "reason": "Confirmed against shift record"}
+
+    def fail_commit(_session: Session) -> None:
+        raise SQLAlchemyError("injected commit failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Session, "commit", fail_commit)
+        failed_create = client.post(endpoint, json=payload)
+    assert failed_create.status_code == 503
+
+    created = client.post(endpoint, json=payload)
+    assert created.status_code == 201
+    retract_url = f"{endpoint}/{created.json()['id']}/retract"
+    retract_payload = {"reason": "Wrong inspection selected"}
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Session, "commit", fail_commit)
+        failed_retraction = client.post(retract_url, json=retract_payload)
+    assert failed_retraction.status_code == 503
+    assert client.get(endpoint).json()[0]["status"] == "active"
+
+    retracted = client.post(retract_url, json=retract_payload)
+    assert retracted.status_code == 200
+    audit_actions = [event["action"] for event in client.get("/api/v1/audit-events").json()]
+    assert audit_actions.count("measurement.association.created") == 1
+    assert audit_actions.count("measurement.association.retracted") == 1
 
 
 def test_association_routes_require_auth_and_nonblank_reason(client: TestClient) -> None:

@@ -1,6 +1,110 @@
-# ForgeSight AI — Development Log
+# ForgeSight AI â€” Development Log
+## 2026-12-11 - 95% checkpoint: local PostgreSQL deployment gate
 
-## 2026-12-10 — Stage 0 discovery and Stage 2 planning
+- **Stage:** Stage 12 - deployment readiness.
+- **Work completed:** Built API from the locked backend requirements; extended CI deployment smoke with PostgreSQL Alembic upgrade/downgrade/re-upgrade before API/web workflows and restart persistence. Configured Neon CLI link without changing Python/SQLAlchemy architecture. Removed a credential-bearing URL from tracked examples/docs; local example uses SQLite.
+- **Tests and validation:** **76 backend tests passed**; Ruff, strict mypy across 14 source files, `pip check`, frontend build and four Playwright flows passed. Local locked Compose/PostgreSQL migration round trip, health, authenticated asset/media/review workflow, and persistence across PostgreSQL/API restarts passed. Temporary containers, volumes, credentials and state were removed.
+- **Issues / risks:** Hosted CI has not run. Neon branch DNS failed during migration verification; no Neon migration was applied. Rotate the exposed role password if repository history was shared or pushed, then use fresh credentials. Production recovery/security and industrial acceptance remain.
+- **Next:** Pause at 95%; wait for explicit approval before continuing toward 100%.
+
+
+
+- **Stage:** Stages 11 and 12.
+- **Work completed:** Added local SQLite backup, checksum/integrity verification and safe restore CLI commands. The archive contains a transaction-consistent SQLite snapshot and local media files; restore goes to a new directory and refuses overwrite. Documented SQLite-only support and PostgreSQL recovery limits.
+- **Files changed:** `backend/src/forgesight/backup.py`, `backend/src/forgesight/cli.py`, `backend/tests/test_cli.py`, backup/deployment/testing/user/setup/M1/audit docs, `PROJECT_PROGRESS.md`, this log and seven consolidated PDFs.
+- **Tests and validation:** Backend suite **68 passed**; Ruff, strict mypy and `pip check` passed. Round-trip verifies database rows and media bytes; tampering and output-under-storage paths are rejected. Docker and `psql` are absent; port 5432 is closed.
+- **Issues / risks:** This is a tested local SQLite recovery aid. It does not implement PostgreSQL backup, remote/object storage backups, policy-driven retention or site RPO/RTO. Production recovery remains unverified.
+- **Next:** Pause at 90%; wait for explicit approval before work toward 95%.
+
+## 2026-12-11 - 85% checkpoint: revocation cleanup and database outages
+
+- **Stage:** Stages 4 and 11.
+- **Work completed:** Added an integration test proving successful login removes expired revocation markers while retaining active markers. Rechecked explicit fail-closed behavior for protected session validation and explicit failure responses when login/logout security-state writes cannot complete. Rechecked PostgreSQL availability and offline migration compilation.
+- **Files changed:** `backend/tests/test_api.py`, API/testing/M1/audit docs, `PROJECT_PROGRESS.md`, this log and seven consolidated PDFs.
+- **Tests and validation:** Backend suite **65 passed**; Ruff and strict mypy passed (12 modules); `pip check` found no broken requirements. PostgreSQL dialect offline upgrade SQL generation passes.
+- **Issues / risks:** No PostgreSQL server, Docker or `psql` is available, so database runtime/transaction compatibility is unverified. Backup/restore, retention operations and hosted CI remain open.
+- **Next:** Pause at 85%; wait for explicit approval before work toward 90%.
+
+## 2026-12-11 - 80% checkpoint: cross-process revocation and timestamp precision
+
+- **Stage:** Stages 3, 4 and 11.
+- **Work completed:** Added a spawned Python-process test using an independent FastAPI app/SQLAlchemy engine over the same SQLite database: logout in one process invalidates the session in the other. Restricted source timestamps to RFC 3339 with explicit offset and at most six fractional-second digits so accepted precision matches database microseconds. Added timestamp-boundary tests and exposed the accepted format in the OpenAPI request schema. Generated the full Alembic upgrade SQL with PostgreSQL's offline dialect.
+- **Files changed:** `backend/src/forgesight/schemas.py`, `backend/tests/test_api.py`, `backend/tests/test_measurements.py`, API/database/testing/M1/audit docs, `PROJECT_PROGRESS.md`, this log and seven consolidated PDFs.
+- **Tests and validation:** Backend suite **64 passed**; Ruff, strict mypy and `pip check` passed. Cross-process session revocation, RFC 3339/microsecond bounds, migration round trip and existing concurrent logout checks passed. Frontend production build and all four live-API Playwright checks passed. PostgreSQL migration SQL generation passed offline.
+- **Issues / risks:** No PostgreSQL server, `psql` or Docker is installed/reachable, so offline DDL generation does not prove runtime compatibility. Manual screen-reader/security review and hosted deployment checks remain outstanding.
+- **Next:** Pause at 80%; wait for explicit approval before work toward 85%.
+
+## 2026-12-11 - 75% checkpoint: persistent logout revocation and input boundaries
+
+- **Stage:** Stages 3, 4 and 11.
+- **Work completed:** Added tenant binding to signed session claims and persistent `revoked_sessions` storage with an Alembic migration. Protected requests reject revoked sessions and return fail-closed service errors when revocation state is unavailable. Logout commits revocation plus audit before clearing cookies and handles concurrent identical logout. Login issues cookies only after audit/pruning commit and removes expired markers. Added decimal precision/magnitude boundary coverage.
+- **Files changed:** `backend/src/forgesight/models.py`, `backend/src/forgesight/security.py`, `backend/src/forgesight/api.py`, `backend/alembic/versions/8f04c2a1d6b9_revoked_sessions.py`, backend API/measurement tests, database/security/API/testing/M1/audit docs, `PROJECT_PROGRESS.md`, this log and seven consolidated PDFs.
+- **Tests and validation:** Backend suite **62 passed**; Ruff passed; strict mypy passed (12 modules). Focused cases cover logout replay and a concurrent logout race (five repeated passes), tenant mismatch, login/logout/revocation-store outage behavior, migration upgrade/downgrade/re-upgrade and accepted/rejected decimal boundaries. Frontend production build and all four live-API browser tests also passed.
+- **Issues / risks:** Authentication remains a single bootstrap key without user roles or rate limiting. PostgreSQL behavior, hosted CI, container deployment and manual security review remain outstanding.
+- **Next:** Pause at 75%; wait for explicit approval before work toward 80%.
+
+## 2026-12-11 - 70% checkpoint: authentication and CSRF API contracts
+
+- **Stage:** Stages 4 and 11.
+- **Work completed:** Added a signed session-cookie API key security scheme to OpenAPI. Protected operations now document 401 session failures; mutating operations document required CSRF cookie/header and 403 origin/CSRF failures. Added shared error contracts for invalid login, unavailable health database, duplicate workstation and missing inspection/review. Expanded integration checks for missing-session rejection across six protected reads while confirming public health/login routes.
+- **Files changed:** `backend/src/forgesight/security.py`, `backend/src/forgesight/api.py`, `backend/tests/test_api.py`, API/testing/M1/audit documents, `PROJECT_PROGRESS.md`, this log and seven consolidated PDFs.
+- **Tests and validation:** Backend suite **55 passed**; Ruff passed; strict mypy passed (12 modules). The complete route/method OpenAPI contract test validates auth, CSRF, error responses and documented status codes.
+- **Issues / risks:** Authentication remains a single shared bootstrap key and sessions are stateless until expiry; enterprise identity, session revocation, rate limiting and manual security review remain outstanding. PostgreSQL/Compose and hosted CI remain unverified.
+- **Next:** Pause at 70%; wait for explicit approval before work toward 75%.
+
+## 2026-12-11 - 65% checkpoint: full route contracts and accessible recovery
+
+- **Stage:** Stages 4, 6 and 11.
+- **Work completed:** Added an OpenAPI contract inventory for every implemented API path and HTTP method with documented response-code expectations. Added evaluation CLI negative cases for a missing model and empty held-out folders, asserting useful errors and no report artifact. Expanded the live process-context recovery flow with an axe scan of its error state and Enter-key retry. Corrected the review disclaimer foreground color after the new scan found a WCAG contrast failure.
+- **Files changed:** `backend/tests/test_api.py`, `backend/tests/test_cli.py`, `frontend/e2e/workspace.spec.ts`, `frontend/src/styles.css`, API/testing/M1/audit documents, `PROJECT_PROGRESS.md`, this log and seven consolidated PDFs.
+- **Tests and validation:** Backend suite **49 passed**; Ruff passed; strict mypy passed (12 modules); frontend production build passed; Playwright Chromium **4 passed** against live API/isolated SQLite, including axe on the process-context error state and keyboard retry.
+- **Issues / risks:** Manual screen-reader testing and complete PDF visual review remain outstanding. Docker/PostgreSQL/Neon, hosted CI and factory acceptance remain unverified.
+- **Next:** Pause at 65%; wait for explicit approval before work toward 70%.
+
+## 2026-12-11 - 60% checkpoint: API contracts and accessible review flow
+
+- **Stage:** Stages 4, 6 and 11.
+- **Work completed:** Published OpenAPI response contracts for inspection and process-context idempotent writes and documented error statuses. Added OpenAPI assertions for request schemas and replay/conflict/service failure responses. Hardened CLI training path checks to require a `train`/`training` split and `normal`/`good` class; added tests for held-out input rejection and a real rights-review gate check. Added keyboard focus management to inspection details: initial focus, Tab containment, Escape close, opener restoration and visible focus style. Reviewed desktop and mobile detail screenshots.
+- **Files changed:** `backend/src/forgesight/api.py`, `backend/src/forgesight/cli.py`, backend API/CLI tests, `frontend/src/App.tsx`, `frontend/src/styles.css`, `frontend/e2e/workspace.spec.ts`, API/testing/M1/audit documents, `PROJECT_PROGRESS.md`, this log and seven consolidated PDFs.
+- **Tests and validation:** Backend suite **46 passed with no warnings**; Ruff passed; strict mypy passed (12 modules); frontend production build passed; Playwright Chromium **4 passed** against live API/isolated SQLite, including modal focus/escape, axe scans and mobile overflow; `pip check` reports no broken requirements. Targeted screenshots at 1280Ã—720 and 390Ã—844 showed no overlap in reviewed detail states.
+- **Issues / risks:** Manual screen-reader testing and complete PDF visual review remain outstanding. Docker/PostgreSQL/Neon, hosted CI and factory acceptance remain unverified.
+- **Next:** Pause at 60%; wait for explicit approval before work toward 65%.
+
+## 2026-12-11 - 55% checkpoint: migration and database failure verification
+
+- **Stage:** Stages 3, 4 and 11.
+- **Work completed:** Added failure-injection/retry tests for measurement and association writes, including retraction transaction rollback and one-time audit emission. Added an automated SQLite Alembic upgrade/downgrade/re-upgrade round trip. Replaced the deprecated test-only `httpx` dependency with Starlette-supported `httpx2`, updated the pinned lock, and configured Alembic path parsing to remove its deprecation warning.
+- **Files changed:** `backend/pyproject.toml`, `backend/requirements.lock`, `backend/alembic.ini`, `backend/tests/test_api.py`, `backend/tests/test_measurements.py`, testing/M1/audit documentation, `PROJECT_PROGRESS.md`, this log, seven consolidated PDFs.
+- **Tests and validation:** Backend suite **44 passed with no warnings**; Ruff passed; strict mypy passed (12 modules); `pip check` found no broken requirements; `pip-audit` found no known vulnerabilities; frontend production build passed; Playwright Chromium **4 passed** against live API/isolated SQLite. Alembic round trip verified by test.
+- **Issues / risks:** Docker/PostgreSQL/Neon and hosted CI remain unverified; Neon credential rotation still requires the owner. Graphical Mermaid rendering, manual PDF layout/accessibility review and factory acceptance remain outstanding.
+- **Next:** Pause at 55%; wait for explicit approval before work toward 60%.
+
+## 2026-12-11 - 50% checkpoint: concurrent process-write recovery
+
+- **Stage:** Stages 4, 6 and 11.
+- **Work completed:** Added retry-safe concurrent semantics for process measurement ingestion, operator association create/replay, and retraction. Exact retries return the persisted state; conflicting source payloads or reasons return 409; transient database contention returns retryable 503. Retraction performs a conditional active-state transition and emits its audit event only for the winner. Added selected process-context refresh/retry in the UI, preserving the distinction between a committed association and a failed follow-up read.
+- **Files changed:** `backend/src/forgesight/api.py`, `backend/tests/test_measurements.py`, `frontend/src/App.tsx`, `frontend/e2e/workspace.spec.ts`, API/testing/user guide/M1/audit documents, `PROJECT_PROGRESS.md`, this log, seven consolidated PDFs.
+- **Tests and validation:** Backend suite **41 passed**; Ruff passed on backend source/tests; strict mypy passed (12 modules); frontend production build passed; Playwright Chromium **4 passed** against live API and isolated SQLite, including an aborted association-context read followed by successful Retry. One Starlette TestClient/httpx deprecation warning remains. Documentation PDFs were regenerated and artifact-checked after verification.
+- **Issues / risks:** Docker/PostgreSQL/Neon and hosted CI remain unverified; Neon credential rotation still requires the owner. Graphical Mermaid rendering, manual PDF layout/accessibility review and factory acceptance remain outstanding.
+- **Next:** Pause at 50%; wait for explicit approval before work toward 55%.
+
+## 2026-12-11 - 45% checkpoint: API failure recovery and concurrent idempotency
+
+- **Stage:** Stages 4, 6 and 11.
+- **Work completed:** Normalized frontend HTTP/network errors, including validation response details and a clear API-unreachable message. Workspace refresh is partial: each source failure clears its own stale state and is reported; inspection and workstation views show unavailable states and retry controls. Health polling clears cached workspace records during API/database outages and refreshes current data on recovery. Writes distinguish a saved action from a failed follow-up refresh; failed workstation creation preserves form input. Exact inspection retries return 200, and database persistence errors roll back and remove uncommitted media before returning a safe 503 retry instruction.
+- **Files changed:** `frontend/src/api.ts`, `frontend/src/App.tsx`, `frontend/src/styles.css`, `frontend/e2e/workspace.spec.ts`, `backend/src/forgesight/api.py`, `backend/tests/test_api.py`, API/testing/M1/user-guide/audit documentation, `PROJECT_PROGRESS.md`, this log, seven consolidated PDFs.
+- **Tests and validation:** Backend suite **39 passed**; one existing Starlette TestClient/httpx deprecation warning. Ruff passed; strict mypy passed for 12 modules; frontend production build passed. Playwright Chromium **4 passed** against live FastAPI and isolated SQLite, with one intentional inspection-list network abort verifying stale-row clearing and successful retry. The concurrent exact-upload test passed five consecutive standalone runs, each retaining one DB row and one image file. Database-down health test returns 503. npm audit: zero vulnerabilities. pip-audit: no known vulnerabilities. `git diff --check` passed before final documentation updates.
+- **Issues / risks:** Docker/PostgreSQL/Neon and hosted CI remain unverified; Neon credential rotation still requires the owner. Graphical Mermaid rendering, manual PDF page-layout review, manual accessibility review and factory acceptance remain outstanding. The Starlette/httpx deprecation warning remains.
+- **Next:** Pause at 45%; wait for explicit approval before the 50% slice.
+## 2026-12-11 - 40% checkpoint: dynamic inspection operations and consolidated documentation
+
+- **Stage:** Stages 1, 4, 6 and 11.
+- **Work completed:** Added tenant-scoped database search, typed status/workstation filters, stable sorting, total counts and offset pagination for inspections. Added grouped status summary and DB-aware health check. Dashboard totals now use the summary API; the health indicator refreshes every 15 seconds and reports API/database unavailability. Added responsive inspection controls and E2E coverage. Audited production UI/backend source for mock responses, hardcoded business metrics, fake records and production fixture imports; none found in audited paths. Added a user guide and replaced individual generated chapter PDFs with seven consolidated PDFs from the central Chromium renderer.
+- **Files changed:** Backend API/schemas/tests; React API, types, workspace, styles and E2E suite; `scripts/render_docs.py`; `docs/User_Guide.md`, documentation index/audit/inventory/M1 report; root README; `PROJECT_PROGRESS.md`; this log; seven consolidated PDF outputs. Prior removal of broad `docs` ignore remains.
+- **Tests and validation:** Backend `pytest backend/tests -q`: **37 passed**, one existing Starlette/httpx deprecation warning. Ruff: passed. Strict mypy: passed (12 modules). Frontend production build: passed. Playwright Chromium: **4 passed** against live FastAPI and isolated SQLite, including inspection search/filter/sort/pagination, associations and mobile. axe checks passed on covered screens. `scripts/render_docs.py`: produced exactly seven valid PDFs above 1.5 KB; temporary HTML and obsolete generated chapter files were removed after validation.
+- **Issues / risks:** Graphical Mermaid rendering and representative manual PDF visual review are still pending. Docker is unavailable; Neon credential rotation/project linking remains external and unverified. No dataset/site acceptance is available. TestClient/httpx warning remains.
+- **Next:** Pause at 40% and wait for explicit user approval before implementing the 45% slice.
+## 2026-12-10 â€” Stage 0 discovery and Stage 2 planning
 
 - **Work completed:** Re-read `Prompt.txt`, inventoried the repository and current documents, checked for repository-local instructions, and queried installed development tools and Python modules. Created a persistent project tracker.
 - **Files changed:** `PROJECT_PROGRESS.md`, `DEVELOPMENT_LOG.md`, `docs/Project_Inventory.md`, ADRs to follow.
@@ -11,7 +115,7 @@
 - **Decisions:** No third-party AI API key will be required for M1. Use free/local CPU-capable inference first; verify commercial license for any dataset before acquisition. Maintain advisory-only results and no OT write path.
 - **Next:** Record ADRs and build initial backend/frontend/data scaffolding, then run tests and record actual results.
 
-## 2026-12-10 — M1 implementation and dependency hardening
+## 2026-12-10 â€” M1 implementation and dependency hardening
 
 - **Work completed:** Implemented the authenticated backend, SQLite/Alembic schema, image ingestion and review flow, fixed-view baseline, provenance-aware dataset/evaluation CLI, React review UI, environment examples, CI and Compose deployment files. Corrected dataset workflow examples to include required provenance arguments. Updated the project tracker and implementation report.
 - **Files changed:** Backend package and tests, frontend app/build files, migration/configuration, `.env*.example`, Docker/Compose/CI files, README, `PROJECT_PROGRESS.md`, `docs/M1_Implementation_Report.md`, `docs/Environment_Setup_Guide.md`, and dependency lock.
@@ -23,21 +127,21 @@
 - **Verification update:** Added CLI integration coverage for rights gating, manifest generation, model training and held-out evaluation. Backend suite is now 18 passing tests at 90% line coverage; Ruff and strict mypy still pass. Frontend production build passes. All 21 generated PDFs have valid PDF headers and exceed 1 KB.
 - **Final checks:** Latest `pip-audit` reports no known vulnerabilities; latest `npm audit --audit-level=high` reports zero vulnerabilities. Regenerated the M1 report and documentation audit PDFs after their evidence updates.
 
-## 2026-12-10 — Stage 6 browser workflow verification
+## 2026-12-10 â€” Stage 6 browser workflow verification
 
-- **Work completed:** Added Playwright Chromium end-to-end UI tests for rejected API-key feedback and the happy-path workstation registration → inspection upload → human review flow. Added the browser suite to CI and documented local execution. Updated test strategy, M1 acceptance evidence, progress and audit documentation.
+- **Work completed:** Added Playwright Chromium end-to-end UI tests for rejected API-key feedback and the happy-path workstation registration â†’ inspection upload â†’ human review flow. Added the browser suite to CI and documented local execution. Updated test strategy, M1 acceptance evidence, progress and audit documentation.
 - **Files changed:** `frontend/package.json`, `frontend/package-lock.json`, `frontend/playwright.config.ts`, `frontend/e2e/workspace.spec.ts`, `.github/workflows/ci.yml`, README, progress/log and testing/audit/M1 reports.
-- **Tests:** `npm run test:e2e -- --workers=1` — 2 passed in real Chromium. API responses were stubbed, so live browser-to-backend integration remains unverified. `npm run build` passes.
+- **Tests:** `npm run test:e2e -- --workers=1` â€” 2 passed in real Chromium. API responses were stubbed, so live browser-to-backend integration remains unverified. `npm run build` passes.
 - **Security:** npm install reported zero vulnerabilities for the added test dependency; the subsequent `npm audit --audit-level=high` run found zero vulnerabilities.
 - **Issues:** First test run exposed a missing Playwright headless-shell download and then an ambiguous locator; switched to installed full Chromium and narrowed the assertion. Both tests now pass.
 - **Next:** Regenerate updated report PDFs and expand live API browser testing, frontend accessibility, error/offline behavior and usability review.
-- **Follow-up:** Extended Playwright with a real browser → FastAPI → temporary SQLite test. The actual endpoint rejected malformed PNG checksum data with an unhandled `SyntaxError`; API now returns a controlled 422 and a regression test covers it. Backend suite is now 19 passing tests at 90% coverage. Four browser checks pass, including live stack and 390px viewport checks. Added a runner that cleans up the API and Vite processes on Windows and Linux.
+- **Follow-up:** Extended Playwright with a real browser â†’ FastAPI â†’ temporary SQLite test. The actual endpoint rejected malformed PNG checksum data with an unhandled `SyntaxError`; API now returns a controlled 422 and a regression test covers it. Backend suite is now 19 passing tests at 90% coverage. Four browser checks pass, including live stack and 390px viewport checks. Added a runner that cleans up the API and Vite processes on Windows and Linux.
 - **Accessibility follow-up:** Added axe-core scans for WCAG 2.1 A/AA and corrected low-contrast supporting text found on login, overview, workstations, inspections and detail screens. All scanned states now pass; manual screen-reader, keyboard and visual review is still needed.
 - **Viewport and documentation:** Added a 390px mobile viewport/overflow check; all 4 Playwright checks and the production build pass. Latest npm audit reports 0 vulnerabilities. Refreshed all 21 documentation PDFs; each has a valid PDF header and is larger than 1 KB.
 - **Reproducibility:** `npm ci` installed from the lockfile; the subsequent 4-browser-test suite, production build and `npm audit --audit-level=high` all passed. The clean Python lockfile verification is recorded in the follow-up below; hosted CI remains outstanding.
 - **Python clean-room verification:** Installed all 69 pinned requirements in a temporary venv, installed the package without changing dependencies, and reran 19 tests (90% coverage), Ruff, strict mypy and pip-audit. All passed; no known vulnerabilities. The temporary venv was removed afterward. Only hosted CI execution remains unverified.
 
-## 2026-12-10 — Stage 4 process measurement capture
+## 2026-12-10 â€” Stage 4 process measurement capture
 
 - **Work completed:** Added authenticated read-only process measurement POST/list routes, source-preserving storage for decimal value text, unit, timestamp text, source system/event ID and quality flag, scoped idempotency, audit records, event-time listing and a late-arrival indicator. Added a versioned Alembic migration and updated API/database/traceability/M1 documentation.
 - **Safety behavior:** Require a timezone-bearing ISO timestamp and finite bounded decimal string. Preserve unknown/source-reported quality without converting units or claiming engineering validity; responses expose unit unverified and clock/range/assessment not assessed. No OT write path was introduced.
@@ -45,25 +149,25 @@
 - **Limitations:** No customer unit registry, clock tolerance, plausible ranges, sensor feed or concurrency testing is available. Late-arrival status is advisory under concurrent ingestion. PostgreSQL runtime remains unverified.
 - **Next:** Add contract/migration concurrency coverage and only activate engineering assessment after site-reviewed mapping and tolerance rules are supplied; then build process/inspection joining for predictive quality.
 
-## 2026-12-10 — Stage 6 process context in inspection review
+## 2026-12-10 â€” Stage 6 process context in inspection review
 
 - **Work completed:** The inspection detail view now fetches and displays the selected workstation's recent process measurements, preserving the source timestamp/value/unit/quality in the UI and flagging late arrivals. It clearly states these are asset-level references, not a batch or inspection-window join, and shows unit/clock/range assessment as unverified or not assessed.
 - **Files changed:** `frontend/src/types.ts`, `frontend/src/api.ts`, `frontend/src/App.tsx`, `frontend/src/styles.css`, `frontend/e2e/workspace.spec.ts`, README, test strategy, M1 report, progress tracker and this log.
-- **Verification:** `npm.cmd run build` passed. `npm.cmd run test:e2e` passed all 4 Chromium cases, including a live browser → FastAPI → temporary SQLite reading ingestion and display flow. axe WCAG 2.1 A/AA checks pass on the expanded inspection detail state at desktop and 390px mobile widths; the mobile page has no horizontal overflow. The backend suite remains at 26 passing tests, Ruff and strict mypy passed in the preceding verification.
+- **Verification:** `npm.cmd run build` passed. `npm.cmd run test:e2e` passed all 4 Chromium cases, including a live browser â†’ FastAPI â†’ temporary SQLite reading ingestion and display flow. axe WCAG 2.1 A/AA checks pass on the expanded inspection detail state at desktop and 390px mobile widths; the mobile page has no horizontal overflow. The backend suite remains at 26 passing tests, Ruff and strict mypy passed in the preceding verification.
 - **Limitations:** No automatic batch/time correlation is performed. A same-asset reading is contextual only; clock offset, unit meaning and engineering range need reviewed site configuration before correlation or scoring.
 - **Next:** Define a traceable process/inspection association contract with explicit missingness and conservative behavior, then validate it with approved sample mappings when available.
 
-## 2026-12-11 — Explicit measurement-to-inspection associations
+## 2026-12-11 â€” Explicit measurement-to-inspection associations
 
 - **Work completed:** Added tenant/workstation-scoped association and retraction endpoints, persisted association basis/reasons/actor/status, append-only audit actions, same-asset validation, idempotent exact replay, and UI actions/history. Associations require an operator assertion and remain excluded from engineering assessment; no timestamp or batch inference is performed.
-- **Database:** Added `process_measurement_associations` and Alembic revision `4aa8cb55d9fe`, with unique-pair and status/basis constraints. SQLite upgrade → downgrade base → upgrade head passed.
+- **Database:** Added `process_measurement_associations` and Alembic revision `4aa8cb55d9fe`, with unique-pair and status/basis constraints. SQLite upgrade â†’ downgrade base â†’ upgrade head passed.
 - **Tests:** Backend suite: **30 passed**, **90% coverage**; Ruff and strict mypy pass. Frontend build passes. All **4 Chromium tests** pass against the live API/temporary SQLite service with runtime-generated IDs and no stubbed responses or seeded fake records; coverage includes association/retraction, axe accessibility checks and 390px mobile detail overflow.
 - **Files changed:** Backend model/schema/API/tests/migration; frontend API/types/detail workflow/styles/e2e tests; README, API and database specs, traceability, testing and M1 docs, project progress and generated PDFs.
 - **Limitations:** `operator_asserted` is a human assertion, not verified part genealogy, temporal alignment or a validated process-quality label. Site-defined evidence and OT/source integration remain future gates.
 - **Next:** Add source-genealogy and time-window link bases only after approved site contracts; continue predictive trend work with explicit missingness and no unsupported scoring.
 - **Updated test policy:** Removed the former Playwright API stubs to satisfy the no-mocked-data requirement. Browser tests now exercise only the actual FastAPI/SQLite flow; generated image bytes are test upload input, not product or model-training data.
 
-## 2026-12-11 — Live API browser verification and test data isolation
+## 2026-12-11 â€” Live API browser verification and test data isolation
 
 - **Work completed:** Verified the Playwright runner uses an isolated temporary database/media/model directory, shuts down its API and Vite child processes, validates the resolved cleanup path is inside the OS temp directory, then removes the dedicated test directory. Re-ran frontend build and live API browser suite.
 - **Tests:** `npm.cmd run build` passed. `npm.cmd run test:e2e` passed all 4 Chromium cases (17.5s); logs show dynamic asset/measurement/association records were created through the real API, with no API stubs. Runner exited 0.
@@ -71,10 +175,23 @@
 - **Neon request from project brief:** Reviewed as a deployment requirement, but external project linking was not performed. No Neon integration tool or credentials are connected in this workspace; do not claim the referenced Neon project is linked. Next define safe connection configuration and verify against an authorized database when available.
 - **Next:** Configure and verify PostgreSQL/Neon only after the exposed credential has been rotated and an authorized connection path is available; continue the staged roadmap and keep project completion at 36%.
 
-## 2026-12-11 — Neon setup documentation and example-secret cleanup
+## 2026-12-11 â€” Neon setup documentation and example-secret cleanup
 
 - **Work completed:** Added Neon connection and migration setup guidance, marked the named Neon project as unlinked/unverified, and updated API-key/deployment docs. Replaced credential-shaped `DATABASE_URL` values in all checked-in environment examples with local SQLite defaults or secret-manager placeholders. Official Neon connection and pooler docs were consulted.
 - **Security:** The example files contained a credential-shaped database URL. It has been removed from the examples. Treat the exposed database credential as compromised and rotate/revoke its role password in Neon before using the project; this workspace has no Neon management connection, so rotation was not performed. The value was not tested.
 - **Documentation:** Re-rendered Markdown HTML and regenerated all 21 PDFs with Playwright Chromium; all PDF signatures and sizes validated. The first Edge headless export attempt failed due to an unusable GPU process; it was not treated as a pass.
 - **Tests:** Frontend production build passed; all 4 live API Playwright tests passed. No PostgreSQL/Neon runtime test was run.
 - **Next:** Rotate the exposed Neon role credential, then provide an authorized connection/configuration channel if remote linking and PostgreSQL integration verification are to proceed. Continue staged implementation; project remains 36% complete.
+
+## 2026-12-11 - Cookie write CSRF protection (35% checkpoint)
+
+- **Work completed:** Bound a random CSRF token into the signed session; set a same-site readable CSRF cookie; require matching cookie/header for authenticated state-changing requests; reject supplied browser origins outside the exact configured CORS allowlist; delete the CSRF cookie on logout. Updated the React API client, CORS header list and live API browser test helper.
+- **Tests:** Backend: 31 passed, 1 existing Starlette/httpx deprecation warning. Ruff passed. Strict mypy passed across 12 backend modules. Frontend production build passed. Playwright: 4 passed against the live API and isolated SQLite, with runtime-generated IDs and no stubbed responses. First E2E rerun failed because a direct browser test request omitted the new token; the test now sends the actual session token and the full suite passes.
+- **Security limits:** CSRF/origin enforcement does not replace OIDC, per-user RBAC, login throttling, security review or PostgreSQL validation. Origin is checked when supplied; all authenticated writes require the session-bound token.
+- **Progress gate:** Replaced the prior non-gated 36% estimate with the 35% checkpoint under the supplied 5% milestone policy. Implementation stops here pending explicit approval to proceed toward 40%. Removed the broad `docs` ignore rule so the documentation deliverables are visible to source control.
+- **Next:** At 40%, consolidate documentation into the seven required PDFs, audit production code for static/fabricated business data, and implement/verify the next dynamic workflow slice. Neon rotation/linking and Docker/PostgreSQL runtime remain external blockers.
+
+- **Work completed:** Built the API with `backend/requirements.lock`; extended CI deployment smoke to execute PostgreSQL Alembic upgrade/downgrade/re-upgrade before authenticated API/web workflows and restart persistence checks. Configured the Neon CLI project link without changing the Python/SQLAlchemy architecture. Removed a credential-bearing URL from tracked examples/docs and changed the example to local SQLite; `.env.local` remains ignored.
+- **Tests and validation:** **76 backend tests passed**; Ruff, strict mypy (14 source files), `pip check`, frontend production build and all four Playwright flows passed. The locked local Compose stack passed PostgreSQL migration round trip, Nginx/API health, authenticated asset/image/review workflow, logout/revocation, and persistence across PostgreSQL/API restarts. Temporary containers, volumes, credentials and smoke state were removed.
+- **Issues / risks:** Hosted CI has not run. Neon CLI linking is configured, but DNS resolution to the branch endpoint failed during the migration attempt; no migration was applied. Rotate the role password if the exposed example was shared or pushed, then verify with fresh credentials. Production TLS, backup/recovery, identity, security and industrial acceptance remain open.
+- **Next:** Pause at 95%; wait for explicit approval before continuing toward 100%.

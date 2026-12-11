@@ -4,13 +4,20 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
+    # Neon CLI writes branch credentials to .env.local; retain .env support for
+    # ordinary local settings and let the Neon file override supplied keys.
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env", ".env.local", "../.env.local"), extra="ignore"
+    )
 
     app_name: str = "ForgeSight AI"
     app_env: Literal["development", "production"] = "development"
@@ -45,6 +52,52 @@ class Settings(BaseSettings):
     def reject_debug_in_production(self) -> "Settings":
         if self.app_env == "production" and self.app_debug:
             raise ValueError("APP_DEBUG must be false in production")
+        if self.app_env == "production":
+            try:
+                database_url = make_url(self.database_url)
+            except ArgumentError as exc:
+                raise ValueError(
+                    "Production DATABASE_URL must be a valid PostgreSQL SQLAlchemy URL"
+                ) from exc
+            if database_url.drivername not in {"postgresql", "postgresql+psycopg"}:
+                raise ValueError("Production requires a PostgreSQL DATABASE_URL")
+            if not database_url.host or not database_url.database:
+                raise ValueError(
+                    "Production PostgreSQL DATABASE_URL must include a host and database"
+                )
+            if str(database_url.query.get("sslmode", "")).lower() not in {
+                "require",
+                "verify-ca",
+                "verify-full",
+            }:
+                raise ValueError("Production PostgreSQL DATABASE_URL must require TLS with sslmode")
+            if not self.cors_origins:
+                raise ValueError("Production requires at least one explicit HTTPS ALLOWED_ORIGINS")
+            for origin in self.cors_origins:
+                try:
+                    parsed = urlsplit(origin)
+                    valid_origin = (
+                        parsed.scheme == "https"
+                        and parsed.hostname is not None
+                        and "*" not in parsed.hostname
+                        and "\\" not in parsed.hostname
+                        and "%" not in parsed.hostname
+                        and "REPLACE_" not in origin
+                        and not any(character.isspace() for character in origin)
+                        and parsed.username is None
+                        and parsed.password is None
+                        and not parsed.path
+                        and not parsed.query
+                        and not parsed.fragment
+                    )
+                    _ = parsed.port
+                except ValueError:
+                    valid_origin = False
+                if not valid_origin:
+                    raise ValueError(
+                        "Production ALLOWED_ORIGINS entries must be exact HTTPS origins "
+                        "without paths, credentials, query strings, or wildcards"
+                    )
         return self
 
     @property
@@ -61,5 +114,5 @@ def get_settings() -> Settings:
         raise RuntimeError(
             "ForgeSight configuration is invalid for: "
             + ", ".join(names)
-            + ". Configure these values in .env; see docs/Environment_Setup_Guide.md."
+            + ". Configure these values in .env or .env.local; see docs/Environment_Setup_Guide.md."
         ) from None

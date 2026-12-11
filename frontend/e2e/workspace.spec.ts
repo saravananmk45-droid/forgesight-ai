@@ -57,8 +57,8 @@ test('registers a workstation, submits live evidence, and records a human review
   await page.getByRole('button', { name: 'Submit for review' }).click()
   await expect(page.getByRole('dialog', { name: 'Inspection details' })).toBeVisible()
   await expectAccessible(page)
-  await expect(page.getByText('Not evaluated', { exact: true })).toBeVisible()
   const details = page.getByRole('dialog', { name: 'Inspection details' })
+  await expect(details.getByText('Not evaluated', { exact: true })).toBeVisible()
   await expect(details.getByRole('heading', { name: 'Recent process readings' })).toBeVisible()
   await expect(details.getByText('No process readings are recorded for this workstation.')).toBeVisible()
   await page.getByRole('button', { name: 'Flag defect' }).click()
@@ -82,9 +82,13 @@ test('connects the browser to the real API through upload and audit review', asy
   ).toBeVisible()
 
   const measurementResponse = await page.evaluate(async ({ externalId, runId }) => {
+    const csrfCookie = document.cookie.split('; ').find(cookie => cookie.startsWith('forgesight_csrf='))
     return fetch(`/api/v1/assets/${encodeURIComponent(externalId)}/measurements`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-ForgeSight-CSRF': csrfCookie?.slice('forgesight_csrf='.length) || '',
+      },
       body: JSON.stringify({
         source_system: 'browser-plc',
         source_id: `E2E-MEASURE-${runId}`,
@@ -122,6 +126,7 @@ test('connects the browser to the real API through upload and audit review', asy
   const inspectionId = inspectionsResponse.rows.find(row => row.source_id === inspectionSourceId)?.id
   if (!inspectionId) throw new Error(`Inspection ${inspectionSourceId} was not returned by the API`)
   await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Close details' })).toBeFocused()
   await expect(dialog.getByText('Not evaluated', { exact: true })).toBeVisible()
   await expect(dialog.getByText('7.5000')).toBeVisible()
   await expect(dialog.getByText(`E2E-MEASURE-${runId}`)).toBeVisible()
@@ -129,7 +134,18 @@ test('connects the browser to the real API through upload and audit review', asy
   await expect(dialog.getByText('Engineering assessment: not assessed')).toBeVisible()
   await dialog.getByRole('button', { name: 'Link to inspection' }).click()
   await dialog.getByLabel('Why does this reading relate to this inspection?').fill('Confirmed using the operator shift log')
+  const associationReads = new RegExp(`/api/v1/inspections/${inspectionId}/measurement-associations(?:\\?.*)?$`)
+  const failAssociationRead = (route: import('@playwright/test').Route) =>
+    route.request().method() === 'GET' ? route.abort() : route.continue()
+  await page.route(associationReads, failAssociationRead)
   await dialog.getByRole('button', { name: 'Record operator assertion' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('The association was saved, but process context could not be refreshed')
+  await expectAccessible(page)
+  await page.unroute(associationReads, failAssociationRead)
+  const retryProcessContext = dialog.getByRole('button', { name: 'Retry' })
+  await retryProcessContext.focus()
+  await expect(retryProcessContext).toBeFocused()
+  await page.keyboard.press('Enter')
   await expect(dialog.locator('.association-history').getByText('Operator asserted', { exact: true })).toBeVisible()
   await expect(dialog.locator('.association-history').getByText('Reason: Confirmed using the operator shift log')).toBeVisible()
   const activeAssociations = await page.evaluate(async (id) => {
@@ -152,6 +168,40 @@ test('connects the browser to the real API through upload and audit review', asy
   expect(retractedAssociations[0]?.retracted_reason).toBe('The wrong inspection was selected')
   await page.getByRole('button', { name: 'Flag defect' }).click()
   await expect(page.getByText('Review recorded in the audit history.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close details' }).click()
+  await page.getByLabel('Search inspections').fill(inspectionSourceId)
+  await expect(page.locator('.data-table tbody tr')).toHaveCount(1)
+  await expect(page.getByText('1 matching records')).toBeVisible()
+  await page.getByLabel('Filter by result status').selectOption('not_evaluated')
+  await expect(page.locator('.data-table tbody tr')).toHaveCount(1)
+  await page.getByLabel('Sort inspections').selectOption('source_id')
+  await page.getByLabel('Sort order').selectOption('asc')
+  await expect(page.getByText(/Showing 1/)).toBeVisible()
+
+  const inspectionRow = page.locator('.data-table tbody tr').filter({ hasText: inspectionSourceId })
+  await inspectionRow.click()
+  await expect(dialog).toBeVisible()
+  const closeDetails = dialog.getByRole('button', { name: 'Close details' })
+  await expect(closeDetails).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(dialog.getByRole('button', { name: 'Flag defect' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(closeDetails).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await expect(inspectionRow).toBeFocused()
+
+  const failInspectionReads = (route: { abort: () => Promise<void> }) => route.abort()
+  await page.route(/\/api\/v1\/inspections\?/, failInspectionReads)
+  await page.getByLabel('Search inspections').fill(`${inspectionSourceId} `)
+  const listAlert = page.getByRole('alert').filter({ hasText: 'Cannot reach the ForgeSight API' })
+  await expect(listAlert).toBeVisible()
+  await expect(page.locator('.data-table tbody tr')).toHaveCount(0)
+  await expect(page.getByText('Inspection records unavailable')).toBeVisible()
+  await expectAccessible(page)
+  await page.unroute(/\/api\/v1\/inspections\?/, failInspectionReads)
+  await listAlert.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.locator('.data-table tbody tr')).toHaveCount(1)
 })
 
 test('keeps the sign-in and workspace usable at a narrow mobile viewport', async ({ page }) => {

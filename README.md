@@ -1,6 +1,6 @@
-ï»¿# ForgeSight AI
+# ForgeSight AI
 
-**Industrial visual quality intelligence â€” M1 local prototype**
+**Industrial visual quality intelligence — M1 local prototype**
 
 ForgeSight AI is a decision-support platform for manufacturing quality teams. The repository now contains a runnable local slice: a FastAPI service, SQLite persistence, authenticated asset/inspection/review APIs, local image storage, a fixed-view CPU anomaly baseline, dataset validation/evaluation commands, and a React review interface.
 
@@ -12,7 +12,7 @@ The longer-term platform is intended to connect visual inspection, process conte
 
 ## Implemented M1 slice
 
-- Local single-operator sign-in using a configured secret and short-lived signed HttpOnly cookie.
+- Local single-operator sign-in using a configured secret and short-lived signed HttpOnly cookie; state-changing cookie-authenticated requests require a session-bound CSRF token and configured browser origin.
 - Scoped asset/workstation registration and SQLite-backed inspection/review/audit records.
 - Bounded image upload validation, hashing, local storage and authenticated image retrieval.
 - Idempotent retry for the same station observation and image; conflicting replay is rejected.
@@ -29,13 +29,13 @@ The fixed-view model assumes aligned images and stable lighting. Its threshold i
 | Layer | Current M1 choice |
 |---|---|
 | Backend | Python 3.11, FastAPI, Pydantic Settings, SQLAlchemy 2, Alembic |
-| Local database | SQLite; PostgreSQL 16 is wired in the unverified Compose deployment profile |
+| Local database | SQLite; PostgreSQL 16 is integrated in the locally verified Compose profile |
 | Media | Local filesystem in native development; persistent volume in Compose |
 | Computer vision | Pillow and NumPy CPU baseline; no external AI service or API key |
 | Frontend | React, TypeScript, Vite, Lucide icons |
 | Quality | pytest, Ruff, mypy, npm audit and TypeScript/Vite production build |
 
-See [ADRs](docs/adr/) for decisions and limitations. Docker is not installed in the current development host; container builds and runtime have not been verified.
+See [ADRs](docs/adr/) for decisions and limitations. Docker Compose builds and PostgreSQL/API/Nginx smoke behavior have been verified locally with disposable credentials and volumes; hosted CI and production operations remain separate gates.
 
 ## Quick start on Windows
 
@@ -69,8 +69,8 @@ From the repository root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest backend/tests -q
-.\.venv\Scripts\ruff.exe check backend/src backend/tests
-.\.venv\Scripts\mypy.exe --strict backend/src/forgesight
+.\.venv\Scripts\ruff.exe check backend/src backend/tests scripts/compose_smoke.py
+.\.venv\Scripts\mypy.exe --strict backend/src/forgesight scripts/compose_smoke.py
 Set-Location frontend
 npm.cmd run build
 npx.cmd playwright install chromium
@@ -78,11 +78,11 @@ npm.cmd run test:e2e
 npm.cmd audit
 ```
 
-Automated tests use temporary SQLite databases and generated image inputs; they do not seed fabricated production records or claim manufacturing accuracy. Browser tests call the real API with unique, runtime-generated asset/event IDs. No public or factory dataset is bundled. See the [M1 report](docs/M1_Implementation_Report.md) for actual results and limitations.
+Automated tests use temporary SQLite databases and generated image inputs; they do not seed fabricated production records or claim manufacturing accuracy. Browser tests call the real API with unique, runtime-generated asset/event IDs. No public or factory dataset is bundled. After starting the local Compose stack and setting `APP_API_KEY` in the current process environment, `python scripts/compose_smoke.py` checks the Nginx shell and authenticated asset, image and review flow. The local Compose smoke has also verified persistence after restarting PostgreSQL and the API; the hosted deployment workflow repeats that gate in CI but has not run remotely. See the [M1 report](docs/M1_Implementation_Report.md) for actual results and limitations.
 
 ## Dataset and model workflow
 
-No third-party dataset is downloaded or bundled. Before any dataset use, verify official terms and record the rights reference. MVTec AD/AD 2 and KolektorSDD standard licenses are noncommercial; VisAâ€™s official repository states CC BY 4.0. Do not infer rights for other datasets from mirrors.
+No third-party dataset is downloaded or bundled. Before any dataset use, verify official terms and record the rights reference. MVTec AD/AD 2 and KolektorSDD standard licenses are noncommercial; VisA’s official repository states CC BY 4.0. Do not infer rights for other datasets from mirrors.
 
 Prepared dataset layout for `forgesight dataset-validate`:
 
@@ -100,11 +100,11 @@ After rights review and with an authorized local dataset:
 .\.venv\Scripts\forgesight.exe train-baseline --input-dir .\authorized-data\train\normal --model-path .\storage\models\current.npz --product-code PART-A --asset-id WS-01 --source-description "Authorized station images" --rights-reference "Approved record reference" --dataset-name "Internal sample" --source-url "https://internal.example/dataset-record" --dataset-version "2026-01" --license-id "Internal-approval-Q123" --acquisition-date 2026-01-15 --rights-reviewed
 ```
 
-Training uses only normal images. Evaluation needs held-out `normal` and `anomaly` image folders and a compatible model; never tune on the test set. `--rights-reviewed` records the operatorâ€™s acknowledgement, not legal approval. Exact instructions and metric interpretation are in the [M1 report](docs/M1_Implementation_Report.md).
+Training uses only normal images. Evaluation needs held-out `normal` and `anomaly` image folders and a compatible model; never tune on the test set. `--rights-reviewed` records the operator’s acknowledgement, not legal approval. Exact instructions and metric interpretation are in the [M1 report](docs/M1_Implementation_Report.md).
 
 ## Deployment
 
-`docker-compose.yml` defines PostgreSQL, API migrations and an Nginx-served frontend, bound to `127.0.0.1:8080`. It requires locally supplied `APP_API_KEY` and `POSTGRES_PASSWORD`. Run `docker compose up --build` only on a host with Docker and after reviewing environment/network settings. This configuration has **not** been built or run in this environment and is not a production certification. Native SQLite setup is the verified local path.
+`docker-compose.yml` defines PostgreSQL, API migrations and an Nginx-served frontend, bound to `127.0.0.1:8080`. It requires locally supplied `APP_API_KEY` and `POSTGRES_PASSWORD`. Run `docker compose up --build` only on a host with Docker and after reviewing environment/network settings. The locked API/web images and local PostgreSQL Compose stack have been built and run. PostgreSQL migration upgrade/downgrade/re-upgrade, authenticated smoke workflow and persistence across PostgreSQL/API restarts passed. Hosted CI and production TLS, backup/recovery and security acceptance remain unverified.
 
 ## Planned / incomplete capabilities
 
@@ -112,4 +112,4 @@ Source process measurement capture is implemented as an authenticated, read-only
 
 ## Documentation
 
-Start at [documentation index](docs/README.md). Markdown is the source of truth; PDFs are generated in [docs/pdf](docs/pdf). The PDF renderer preserves Mermaid source as text and the output still needs visual QA. The original task brief remains at `Prompt.txt`.
+Start at [documentation index](docs/README.md). Markdown remains editable source; [seven consolidated PDFs](docs/pdf) are produced by `scripts/render_docs.py`. Diagrams are retained as labeled source blocks pending diagram rendering and visual review. The original task brief remains at `Prompt.txt`.

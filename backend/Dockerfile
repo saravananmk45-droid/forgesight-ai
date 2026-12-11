@@ -4,10 +4,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
 
 COPY pyproject.toml ./
+COPY requirements.lock ./
 COPY src ./src
 COPY alembic.ini ./
 COPY alembic ./alembic
-RUN pip install --no-cache-dir . && \
+RUN pip install --no-cache-dir --constraint requirements.lock . && \
     addgroup --system --gid 10001 forgesight && \
     adduser --system --uid 10001 --ingroup forgesight --home /nonexistent forgesight && \
     mkdir -p /var/lib/forgesight && chown -R forgesight:forgesight /var/lib/forgesight

@@ -31,6 +31,18 @@ export type Inspection = {
   prediction: Prediction | null
 }
 
+export type InspectionSummary = {
+  total: number
+  needs_review: number
+  by_status: Record<string, number>
+}
+
+export type ServiceHealth = {
+  status: 'ok'
+  service: string
+  environment: string
+}
+
 export type ProcessMeasurement = {
   id: string
   asset_external_id: string

@@ -4,6 +4,12 @@ import argparse
 import json
 from pathlib import Path
 
+from forgesight.backup import (
+    BackupError,
+    create_local_backup,
+    restore_local_backup,
+    verify_local_backup,
+)
 from forgesight.ml.baseline import BaselineModel, train_baseline
 from forgesight.ml.dataset import DatasetValidationError, validate_dataset
 from forgesight.ml.evaluation import evaluate_folders
@@ -62,21 +68,65 @@ def main() -> None:
     evaluate.add_argument("--rights-reviewed", action="store_true")
     evaluate.add_argument("--output", type=Path, required=True)
 
+    backup = subparsers.add_parser(
+        "backup-local", help="Create a consistent SQLite and local storage backup"
+    )
+    backup.add_argument("--database-url", required=True)
+    backup.add_argument("--storage-path", type=Path, required=True)
+    backup.add_argument("--output", type=Path, required=True)
+
+    verify_backup = subparsers.add_parser(
+        "verify-local-backup", help="Verify backup hashes and SQLite integrity"
+    )
+    verify_backup.add_argument("--archive", type=Path, required=True)
+
+    restore_backup = subparsers.add_parser(
+        "restore-local-backup", help="Restore a verified backup into a new directory"
+    )
+    restore_backup.add_argument("--archive", type=Path, required=True)
+    restore_backup.add_argument("--target-dir", type=Path, required=True)
+
     args = parser.parse_args()
-    if not args.rights_reviewed:
+    rights_gated_commands = {"train-baseline", "dataset-validate", "evaluate-baseline"}
+    if args.command in rights_gated_commands and not args.rights_reviewed:
         parser.error(
             "Review data rights before model use; pass --rights-reviewed only after review"
         )
 
-    if args.command == "train-baseline":
-        if args.input_dir.name.lower() not in {"normal", "good"}:
+    if args.command == "backup-local":
+        try:
+            result = create_local_backup(args.database_url, args.storage_path, args.output)
+        except (BackupError, OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result, indent=2))
+    elif args.command == "verify-local-backup":
+        try:
+            result = verify_local_backup(args.archive)
+        except (BackupError, OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result, indent=2))
+    elif args.command == "restore-local-backup":
+        try:
+            result = restore_local_backup(args.archive, args.target_dir)
+        except (BackupError, OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result, indent=2))
+    elif args.command == "train-baseline":
+        input_dir = args.input_dir.resolve()
+        if not input_dir.is_dir():
+            parser.error("Training input directory does not exist or is not a directory")
+        if input_dir.name.lower() not in {"normal", "good"}:
             parser.error(
-                "Training input directory must be named normal or good; "
-                "do not train on held-out data"
+                "Training input directory must be named normal or good"
+            )
+        if input_dir.parent.name.lower() not in {"train", "training"}:
+            parser.error(
+                "Training input must be under a train or training split; "
+                "held-out data must not be used for fitting"
             )
         paths = sorted(
             path
-            for path in args.input_dir.iterdir()
+            for path in input_dir.iterdir()
             if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
         )
         try:
