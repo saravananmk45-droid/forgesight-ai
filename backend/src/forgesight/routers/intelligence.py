@@ -145,9 +145,9 @@ def _simulation_read(row: SimulationRun, asset_external_id: str) -> SimulationRu
 
 @router.get("/fingerprints", response_model=list[ProcessFingerprintRead])
 def list_fingerprints(
-    request: Request, session: SessionDep, _principal: IntelligenceReadDep
+    request: Request, session: SessionDep, principal: IntelligenceReadDep
 ) -> list[ProcessFingerprintRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     asset_map = {
         a.id: a.external_id
         for a in session.scalars(select(Asset).where(Asset.tenant_id == tenant_id)).all()
@@ -171,7 +171,7 @@ def create_fingerprint(
     session: SessionDep,
     principal: IntelligenceWriteDep,
 ) -> ProcessFingerprintRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     asset = session.scalar(
         select(Asset).where(
@@ -224,7 +224,7 @@ def approve_fingerprint(
     session: SessionDep,
     principal: ApprovalsDecideDep,
 ) -> ProcessFingerprintRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     fp = session.scalar(
         select(ProcessFingerprint).where(
             ProcessFingerprint.id == fingerprint_id, ProcessFingerprint.tenant_id == tenant_id
@@ -259,9 +259,9 @@ def approve_fingerprint(
 
 @router.get("/forecasts", response_model=list[QualityForecastRead])
 def list_forecasts(
-    request: Request, session: SessionDep, _principal: IntelligenceReadDep
+    request: Request, session: SessionDep, principal: IntelligenceReadDep
 ) -> list[QualityForecastRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     asset_map = {
         a.id: a.external_id
         for a in session.scalars(select(Asset).where(Asset.tenant_id == tenant_id)).all()
@@ -281,7 +281,7 @@ def create_forecast(
     session: SessionDep,
     principal: IntelligenceWriteDep,
 ) -> QualityForecastRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     asset = session.scalar(
         select(Asset).where(
@@ -331,9 +331,9 @@ def create_forecast(
 
 @router.get("/investigations", response_model=list[InvestigationPacketRead])
 def list_investigations(
-    request: Request, session: SessionDep, _principal: IntelligenceReadDep
+    request: Request, session: SessionDep, principal: IntelligenceReadDep
 ) -> list[InvestigationPacketRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     rows = session.scalars(
         select(InvestigationPacket)
         .where(InvestigationPacket.tenant_id == tenant_id)
@@ -353,7 +353,7 @@ def create_investigation(
     session: SessionDep,
     principal: IntelligenceWriteDep,
 ) -> InvestigationPacketRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     inspection = session.scalar(
         select(Inspection)
@@ -391,9 +391,9 @@ def create_investigation(
 
 @router.get("/adaptive-plans", response_model=list[AdaptivePlanRead])
 def list_adaptive_plans(
-    request: Request, session: SessionDep, _principal: IntelligenceReadDep
+    request: Request, session: SessionDep, principal: IntelligenceReadDep
 ) -> list[AdaptivePlanRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     asset_map = {
         a.id: a.external_id
         for a in session.scalars(select(Asset).where(Asset.tenant_id == tenant_id)).all()
@@ -417,7 +417,7 @@ def create_adaptive_plan(
     session: SessionDep,
     principal: IntelligenceWriteDep,
 ) -> AdaptivePlanRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     asset = session.scalar(
         select(Asset).where(
@@ -468,7 +468,7 @@ def approve_adaptive_plan(
     session: SessionDep,
     principal: ApprovalsDecideDep,
 ) -> AdaptivePlanRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     plan = session.scalar(
         select(AdaptiveInspectionPlan).where(
             AdaptiveInspectionPlan.id == plan_id,
@@ -508,11 +508,11 @@ def approve_adaptive_plan(
 def list_quality_memory(
     request: Request,
     session: SessionDep,
-    _principal: IntelligenceReadDep,
+    principal: IntelligenceReadDep,
     defect_category: str | None = Query(default=None),
     adjudication_status: str | None = Query(default=None),
 ) -> list[QualityMemoryEntry]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     query = select(QualityMemoryEntry).where(QualityMemoryEntry.tenant_id == tenant_id)
     if defect_category is not None:
         query = query.where(QualityMemoryEntry.defect_category == defect_category)
@@ -532,7 +532,7 @@ def create_quality_memory_entry(
     session: SessionDep,
     principal: IntelligenceWriteDep,
 ) -> QualityMemoryEntry:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     inspection = session.scalar(
         select(Inspection).where(
@@ -582,7 +582,7 @@ def adjudicate_quality_memory_entry(
     session: SessionDep,
     principal: IntelligenceWriteDep,
 ) -> QualityMemoryEntry:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     entry = session.scalar(
         select(QualityMemoryEntry).where(
             QualityMemoryEntry.id == entry_id, QualityMemoryEntry.tenant_id == tenant_id
@@ -624,9 +624,9 @@ def adjudicate_quality_memory_entry(
 
 @router.get("/simulations", response_model=list[SimulationRunRead])
 def list_simulations(
-    request: Request, session: SessionDep, _principal: IntelligenceReadDep
+    request: Request, session: SessionDep, principal: IntelligenceReadDep
 ) -> list[SimulationRunRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     asset_map = {
         a.id: a.external_id
         for a in session.scalars(select(Asset).where(Asset.tenant_id == tenant_id)).all()
@@ -650,7 +650,7 @@ def run_simulation(
     session: SessionDep,
     principal: SimulationsRunDep,
 ) -> SimulationRunRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     asset = session.scalar(
         select(Asset).where(

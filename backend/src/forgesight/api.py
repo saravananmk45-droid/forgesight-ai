@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
@@ -25,6 +25,7 @@ from forgesight.models import (
     Component,
     Dataset,
     DatasetVersion,
+    ExternalIdentity,
     Inspection,
     InvestigationPacket,
     MaintenanceRecord,
@@ -50,6 +51,7 @@ from forgesight.models import (
     Workflow,
     WorkflowExecution,
 )
+from forgesight.oidc import JWKSCache
 from forgesight.routers import (
     assets,
     auth,
@@ -62,7 +64,7 @@ from forgesight.routers import (
 from forgesight.security import CSRF_COOKIE_NAME, LoginRateLimiter
 
 # Register all ORM table definitions on Base.metadata.
-_ = (
+REGISTERED_MODELS: tuple[type[Base], ...] = (
     AdaptiveInspectionPlan,
     AIModel,
     Approval,
@@ -71,6 +73,7 @@ _ = (
     Component,
     Dataset,
     DatasetVersion,
+    ExternalIdentity,
     Inspection,
     InvestigationPacket,
     MaintenanceRecord,
@@ -101,7 +104,7 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings: Settings = app.state.settings
     settings.storage_path.mkdir(parents=True, exist_ok=True)
     session_factory = create_session_factory(settings)
@@ -134,12 +137,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = configured_settings
     app.state.rate_limiter = LoginRateLimiter()
+    app.state.jwks_cache = JWKSCache()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=app.state.settings.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type", "X-ForgeSight-CSRF"],
+        allow_headers=["Content-Type", "X-ForgeSight-CSRF", "Authorization"],
     )
 
     api_router = APIRouter(prefix="/api/v1")
@@ -166,14 +170,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "properties": {"detail": {"type": "string"}},
             "required": ["detail"],
         }
-        documented_errors = {
+        documented_errors: dict[tuple[str, str], dict[str, str]] = {
             ("/api/v1/health", "get"): {
                 "503": "Database health check failed",
             },
             ("/api/v1/auth/login", "post"): {
                 "401": "Credentials are invalid or user account is inactive",
+                "403": "Local login is disabled when AUTH_MODE=keycloak",
                 "429": "Too many failed authentication attempts",
                 "503": "Authentication state could not be persisted",
+            },
+            ("/api/v1/auth/oidc/session", "post"): {
+                "401": "Bearer token is missing, invalid, expired, or revoked",
+                "403": "OIDC disabled, unverified email, unmapped role, or unauthorized tenant",
+                "429": "Too many failed OIDC authentication attempts",
+                "503": "Keycloak JWKS or authentication database is unavailable",
             },
             ("/api/v1/users", "post"): {
                 "409": "Username or email already exists in the tenant",
@@ -373,4 +384,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+_cached_app: FastAPI | None = None
+
+
+def get_app() -> FastAPI:
+    """Lazily instantiate the default FastAPI application on first ASGI lookup."""
+    global _cached_app
+    if _cached_app is None:
+        _cached_app = create_app()
+    return _cached_app
+
+
+def __getattr__(name: str) -> Any:
+    if name == "app":
+        return get_app()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

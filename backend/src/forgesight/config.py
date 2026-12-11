@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     storage_path: Path = Path("./storage")
     model_path: Path = Path("./storage/models/current.npz")
     auto_create_schema: bool = False
+    auth_mode: Literal["local", "hybrid", "keycloak"] = "local"
+    keycloak_issuer_url: str = ""
+    keycloak_audience: str = "forgesight-frontend"
+    keycloak_jwks_url: str = ""
+    keycloak_client_id: str = "forgesight-frontend"
+    keycloak_client_secret: SecretStr | None = None
+    keycloak_jwks_cache_ttl_seconds: int = Field(default=300, ge=10, le=86400)
     auth_rate_limit_max_attempts: int = Field(default=10, ge=1, le=1000)
     auth_rate_limit_window_seconds: int = Field(default=300, ge=10, le=3600)
     max_image_bytes: int = Field(default=10_485_760, gt=0, le=52_428_800)
@@ -105,7 +112,31 @@ class Settings(BaseSettings):
                         "Production ALLOWED_ORIGINS entries must be exact HTTPS origins "
                         "without paths, credentials, query strings, or wildcards"
                     )
+        if self.auth_mode in {"hybrid", "keycloak"}:
+            if not self.keycloak_issuer_url.strip() or not self.keycloak_client_id.strip():
+                raise ValueError(
+                    "KEYCLOAK_ISSUER_URL and KEYCLOAK_CLIENT_ID are required when "
+                    "AUTH_MODE is hybrid or keycloak"
+                )
+            if self.app_env == "production":
+                if not self.keycloak_issuer_url.strip().startswith("https://"):
+                    raise ValueError("Production KEYCLOAK_ISSUER_URL must use HTTPS")
+                if self.keycloak_jwks_url.strip() and not (
+                    self.keycloak_jwks_url.strip().startswith("https://")
+                ):
+                    raise ValueError("Production KEYCLOAK_JWKS_URL must use HTTPS")
         return self
+
+    @property
+    def resolved_jwks_url(self) -> str:
+        if self.keycloak_jwks_url.strip():
+            return self.keycloak_jwks_url.strip()
+        issuer = self.keycloak_issuer_url.strip().rstrip("/")
+        return f"{issuer}/protocol/openid-connect/certs" if issuer else ""
+
+    @property
+    def accepted_audiences(self) -> list[str]:
+        return [item.strip() for item in self.keycloak_audience.split(",") if item.strip()]
 
     @property
     def cors_origins(self) -> list[str]:

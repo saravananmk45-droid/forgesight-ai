@@ -19,7 +19,13 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { api } from './api'
+import { api, setUnauthorizedHandler } from './api'
+import {
+  buildEndSessionUrl,
+  completeKeycloakCallback,
+  hasOidcCallbackParams,
+  startKeycloakLogin,
+} from './auth/pkce'
 import { InspectionTable } from './components/Common'
 import { InspectionDetail } from './components/InspectionDetail'
 import { Login } from './components/Login'
@@ -36,6 +42,7 @@ import type {
   Inspection,
   InspectionSummary,
   ModelStatus,
+  OidcPublicConfig,
   ProcessMeasurement,
   ProcessMeasurementAssociation,
   ReviewRecord,
@@ -54,9 +61,48 @@ type View =
   | 'admin'
 const INSPECTION_PAGE_SIZE = 25
 
+type CompletedOidcBootstrap = {
+  idToken?: string
+  endSessionEndpoint?: string
+  clientId: string
+}
+
+let inFlightOidcBootstrap: {
+  search: string
+  promise: Promise<CompletedOidcBootstrap>
+} | null = null
+
+function executeOidcCallbackOnce(search: string): Promise<CompletedOidcBootstrap> {
+  if (inFlightOidcBootstrap && inFlightOidcBootstrap.search === search) {
+    return inFlightOidcBootstrap.promise
+  }
+  const promise = (async () => {
+    try {
+      const tokens = await completeKeycloakCallback(search)
+      await api.exchangeOidcSession(tokens.accessToken)
+      return {
+        idToken: tokens.idToken,
+        endSessionEndpoint: tokens.endSessionEndpoint,
+        clientId: tokens.clientId,
+      }
+    } finally {
+      window.history.replaceState({}, document.title, window.location.pathname)
+      window.setTimeout(() => {
+        if (inFlightOidcBootstrap?.search === search) {
+          inFlightOidcBootstrap = null
+        }
+      }, 1000)
+    }
+  })()
+  inFlightOidcBootstrap = { search, promise }
+  return promise
+}
+
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false)
   const [checkingSession, setCheckingSession] = useState(true)
+  const [oidcConfig, setOidcConfig] = useState<OidcPublicConfig | null>(null)
+  const [authError, setAuthError] = useState('')
   const [view, setView] = useState<View>('overview')
   const [assets, setAssets] = useState<Asset[]>([])
   const [assetsAvailable, setAssetsAvailable] = useState<boolean | null>(null)
@@ -87,6 +133,11 @@ export default function App() {
   const [listRevision, setListRevision] = useState(0)
   const outageObserved = useRef(false)
   const processContextRequest = useRef(0)
+  const oidcLogoutMeta = useRef<{
+    idToken?: string
+    endSessionEndpoint?: string
+    clientId: string
+  } | null>(null)
 
   const refresh = useCallback(async () => {
     const results = await Promise.allSettled([
@@ -142,16 +193,71 @@ export default function App() {
   const closeSelectedInspection = useCallback(() => setSelected(null), [])
 
   useEffect(() => {
-    api
-      .session()
-      .then(session => {
-        setActor(session.actor)
-        setTenantId(session.tenant_id)
-        setPermissions(session.permissions ?? [])
-        setAuthenticated(true)
-      })
-      .catch(() => setAuthenticated(false))
-      .finally(() => setCheckingSession(false))
+    setUnauthorizedHandler(() => {
+      oidcLogoutMeta.current = null
+      setAuthenticated(false)
+      setSelected(null)
+      setPermissions([])
+      setAuthError('Your session expired or was revoked. Please sign in again.')
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    async function bootstrapAuth() {
+      const configPromise = api.oidcConfig().catch(() => null)
+      const currentSearch = window.location.search
+      if (hasOidcCallbackParams(currentSearch)) {
+        try {
+          const meta = await executeOidcCallbackOnce(currentSearch)
+          oidcLogoutMeta.current = meta
+          const session = await api.session()
+          if (active) {
+            setActor(session.actor)
+            setTenantId(session.tenant_id)
+            setPermissions(session.permissions ?? [])
+            setAuthenticated(true)
+            setAuthError('')
+          }
+        } catch (cause) {
+          if (active) {
+            setAuthenticated(false)
+            setAuthError(cause instanceof Error ? cause.message : 'Keycloak authentication failed')
+          }
+        } finally {
+          const cfg = await configPromise
+          if (active) {
+            setOidcConfig(cfg)
+            setCheckingSession(false)
+          }
+        }
+        return
+      }
+
+      try {
+        const [session, cfg] = await Promise.all([api.session(), configPromise])
+        if (active) {
+          setOidcConfig(cfg)
+          setActor(session.actor)
+          setTenantId(session.tenant_id)
+          setPermissions(session.permissions ?? [])
+          setAuthenticated(true)
+        }
+      } catch {
+        const cfg = await configPromise
+        if (active) {
+          setOidcConfig(cfg)
+          setAuthenticated(false)
+        }
+      } finally {
+        if (active) setCheckingSession(false)
+      }
+    }
+    void bootstrapAuth()
+    return () => {
+      active = false
+    }
   }, [])
 
   useEffect(() => {
@@ -332,20 +438,42 @@ export default function App() {
   }
 
   async function handleLoginKey(key: string) {
+    setAuthError('')
     await api.login(key)
     await applySession()
   }
 
   async function handleLoginUser(username: string, password: string) {
+    setAuthError('')
     await api.loginUser(username, password)
     await applySession()
   }
 
+  async function handleLoginKeycloak() {
+    if (!oidcConfig) {
+      throw new Error('Keycloak OIDC configuration is unavailable')
+    }
+    setAuthError('')
+    await startKeycloakLogin(oidcConfig)
+  }
+
   async function handleLogout() {
+    const logoutMeta = oidcLogoutMeta.current
+    oidcLogoutMeta.current = null
     await api.logout().catch(() => undefined)
     setAuthenticated(false)
     setSelected(null)
     setPermissions([])
+    if (logoutMeta?.endSessionEndpoint) {
+      window.location.assign(
+        buildEndSessionUrl({
+          endSessionEndpoint: logoutMeta.endSessionEndpoint,
+          postLogoutRedirectUri: `${window.location.origin}/`,
+          clientId: logoutMeta.clientId,
+          idTokenHint: logoutMeta.idToken,
+        }),
+      )
+    }
   }
 
   async function handleAsset(payload: {
@@ -521,7 +649,17 @@ export default function App() {
       </div>
     )
   }
-  if (!authenticated) return <Login onLoginKey={handleLoginKey} onLoginUser={handleLoginUser} />
+  if (!authenticated) {
+    return (
+      <Login
+        onLoginKey={handleLoginKey}
+        onLoginUser={handleLoginUser}
+        onLoginKeycloak={handleLoginKeycloak}
+        oidcConfig={oidcConfig}
+        initialError={authError}
+      />
+    )
+  }
 
   return (
     <div className="app-shell">

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from forgesight.config import Settings
 from forgesight.models import (
     AIModel,
     Asset,
@@ -74,14 +73,14 @@ def _windows_overlap(
 
 @router.post("/assets", response_model=AssetRead, status_code=status.HTTP_201_CREATED)
 def create_asset(
-    payload: AssetCreate, request: Request, session: SessionDep, principal: AssetsWriteDep
+    payload: AssetCreate, session: SessionDep, principal: AssetsWriteDep
 ) -> Asset:
-    settings: Settings = request.app.state.settings
+    tenant_id = principal.tenant_id
     parent_id: str | None = None
     if payload.parent_external_id is not None:
         parent = session.scalar(
             select(Asset).where(
-                Asset.tenant_id == settings.tenant_id,
+                Asset.tenant_id == tenant_id,
                 Asset.external_id == payload.parent_external_id,
             )
         )
@@ -89,7 +88,7 @@ def create_asset(
             raise HTTPException(status_code=404, detail="Parent asset not found")
         parent_id = parent.id
     asset = Asset(
-        tenant_id=settings.tenant_id,
+        tenant_id=tenant_id,
         parent_id=parent_id,
         external_id=payload.external_id,
         name=payload.name,
@@ -100,7 +99,7 @@ def create_asset(
         session.flush()
         session.add(
             AuditEvent(
-                tenant_id=settings.tenant_id,
+                tenant_id=tenant_id,
                 actor=principal.actor,
                 action="asset.created",
                 target_id=asset.id,
@@ -117,8 +116,8 @@ def create_asset(
 
 
 @router.get("/assets", response_model=list[AssetRead])
-def list_assets(request: Request, session: SessionDep, _principal: AssetsReadDep) -> list[Asset]:
-    tenant_id = request.app.state.settings.tenant_id
+def list_assets(session: SessionDep, principal: AssetsReadDep) -> list[Asset]:
+    tenant_id = principal.tenant_id
     return list(
         session.scalars(select(Asset).where(Asset.tenant_id == tenant_id).order_by(Asset.name))
     )
@@ -132,9 +131,9 @@ def list_assets(request: Request, session: SessionDep, _principal: AssetsReadDep
     },
 )
 def delete_asset(
-    external_id: str, request: Request, session: SessionDep, principal: AssetsWriteDep
+    external_id: str, session: SessionDep, principal: AssetsWriteDep
 ) -> dict[str, str]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     asset = session.scalar(
         select(Asset).where(Asset.tenant_id == tenant_id, Asset.external_id == external_id)
     )
@@ -189,9 +188,9 @@ def delete_asset(
 
 @router.get("/products", response_model=list[ProductRead])
 def list_products(
-    request: Request, session: SessionDep, _principal: ProductsReadDep
+    session: SessionDep, principal: ProductsReadDep
 ) -> list[Product]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     return list(
         session.scalars(
             select(Product)
@@ -205,9 +204,9 @@ def list_products(
 
 @router.post("/products", response_model=ProductRead, status_code=status.HTTP_201_CREATED)
 def create_product(
-    payload: ProductCreate, request: Request, session: SessionDep, principal: ProductsWriteDep
+    payload: ProductCreate, session: SessionDep, principal: ProductsWriteDep
 ) -> Product:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     effective_from = (
         _as_utc(payload.effective_from) if payload.effective_from else datetime.now(UTC)
@@ -270,9 +269,9 @@ def create_product(
 
 @router.get("/products/{product_id}/components", response_model=list[ComponentRead])
 def list_components(
-    product_id: str, request: Request, session: SessionDep, _principal: ProductsReadDep
+    product_id: str, session: SessionDep, principal: ProductsReadDep
 ) -> list[Component]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     product = session.scalar(
         select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id)
     )
@@ -295,11 +294,10 @@ def list_components(
 def create_component(
     product_id: str,
     payload: ComponentCreate,
-    request: Request,
     session: SessionDep,
     principal: ProductsWriteDep,
 ) -> Component:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     product = session.scalar(
         select(Product).where(Product.id == product_id, Product.tenant_id == tenant_id)
     )
@@ -365,13 +363,12 @@ def create_component(
 
 @router.get("/batches", response_model=list[BatchRead])
 def list_batches(
-    request: Request,
     session: SessionDep,
-    _principal: ProductsReadDep,
+    principal: ProductsReadDep,
     asset_external_id: str | None = Query(default=None, min_length=1, max_length=100),
     status_filter: str | None = Query(default=None, alias="status"),
 ) -> list[ProductionBatch]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     query = select(ProductionBatch).where(ProductionBatch.tenant_id == tenant_id)
     if asset_external_id is not None:
         query = query.where(
@@ -388,9 +385,9 @@ def list_batches(
 
 @router.post("/batches", response_model=BatchRead, status_code=status.HTTP_201_CREATED)
 def create_batch(
-    payload: BatchCreate, request: Request, session: SessionDep, principal: ProductsWriteDep
+    payload: BatchCreate, session: SessionDep, principal: ProductsWriteDep
 ) -> ProductionBatch:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     asset = session.scalar(
         select(Asset).where(
@@ -440,11 +437,10 @@ def create_batch(
 def transition_batch_status(
     batch_id: str,
     payload: BatchStatusUpdate,
-    request: Request,
     session: SessionDep,
     principal: ProductsWriteDep,
 ) -> ProductionBatch:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     batch = session.scalar(
         select(ProductionBatch).where(
             ProductionBatch.id == batch_id, ProductionBatch.tenant_id == tenant_id
@@ -475,9 +471,9 @@ def transition_batch_status(
 
 @router.get("/assets/{asset_external_id}/maintenance-records", response_model=list[MaintenanceRead])
 def list_maintenance_records(
-    asset_external_id: str, request: Request, session: SessionDep, _principal: AssetsReadDep
+    asset_external_id: str, session: SessionDep, principal: AssetsReadDep
 ) -> list[MaintenanceRecord]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     asset = session.scalar(
         select(Asset).where(Asset.tenant_id == tenant_id, Asset.external_id == asset_external_id)
     )
@@ -500,11 +496,10 @@ def list_maintenance_records(
 def create_maintenance_record(
     asset_external_id: str,
     payload: MaintenanceCreate,
-    request: Request,
     session: SessionDep,
     principal: AssetsWriteDep,
 ) -> MaintenanceRecord:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     asset = session.scalar(
         select(Asset).where(Asset.tenant_id == tenant_id, Asset.external_id == asset_external_id)

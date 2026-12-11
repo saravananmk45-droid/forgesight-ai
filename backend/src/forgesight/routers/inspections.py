@@ -140,9 +140,10 @@ async def create_inspection(
     image: Annotated[UploadFile, File()],
 ) -> InspectionRead:
     settings: Settings = request.app.state.settings
+    tenant_id = principal.tenant_id
     asset = session.scalar(
         select(Asset).where(
-            Asset.tenant_id == settings.tenant_id, Asset.external_id == asset_external_id
+            Asset.tenant_id == tenant_id, Asset.external_id == asset_external_id
         )
     )
     if asset is None:
@@ -185,7 +186,7 @@ async def create_inspection(
         select(Inspection)
         .options(joinedload(Inspection.asset), joinedload(Inspection.prediction))
         .where(
-            Inspection.tenant_id == settings.tenant_id,
+            Inspection.tenant_id == tenant_id,
             Inspection.asset_id == asset.id,
             Inspection.source_id == source_id,
         )
@@ -203,7 +204,7 @@ async def create_inspection(
         response.status_code = status.HTTP_200_OK
         return _inspection_response(existing)
     relative_path = (
-        Path("tenants") / settings.tenant_id / "inspections" / f"{inspection_id}{extension}"
+        Path("tenants") / tenant_id / "inspections" / f"{inspection_id}{extension}"
     )
     storage_root = settings.storage_path.resolve()
     absolute_path = (storage_root / relative_path).resolve()
@@ -214,7 +215,7 @@ async def create_inspection(
 
     inspection = Inspection(
         id=inspection_id,
-        tenant_id=settings.tenant_id,
+        tenant_id=tenant_id,
         asset_id=asset.id,
         source_id=source_id,
         product_code=product_code,
@@ -231,9 +232,9 @@ async def create_inspection(
         select(ModelVersion)
         .join(AIModel, AIModel.id == ModelVersion.ai_model_id)
         .where(
-            ModelVersion.tenant_id == settings.tenant_id,
+            ModelVersion.tenant_id == tenant_id,
             ModelVersion.status == "deployed",
-            AIModel.tenant_id == settings.tenant_id,
+            AIModel.tenant_id == tenant_id,
             or_(AIModel.asset_id == asset.id, AIModel.asset_id.is_(None)),
             or_(AIModel.product_code == product_code, AIModel.product_code.is_(None)),
         )
@@ -301,7 +302,7 @@ async def create_inspection(
     session.add(prediction)
     session.add(
         AuditEvent(
-            tenant_id=settings.tenant_id,
+            tenant_id=tenant_id,
             actor=principal.actor,
             action="inspection.created",
             target_id=inspection_id,
@@ -316,7 +317,7 @@ async def create_inspection(
             select(Inspection)
             .options(joinedload(Inspection.asset), joinedload(Inspection.prediction))
             .where(
-                Inspection.tenant_id == settings.tenant_id,
+                Inspection.tenant_id == tenant_id,
                 Inspection.asset_id == asset.id,
                 Inspection.source_id == source_id,
             )
@@ -354,10 +355,9 @@ async def create_inspection(
 
 @router.get("/inspections", response_model=list[InspectionRead])
 def list_inspections(
-    request: Request,
     response: Response,
     session: SessionDep,
-    _principal: InspectionsReadDep,
+    principal: InspectionsReadDep,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     search: str | None = Query(default=None, min_length=1, max_length=200),
@@ -368,7 +368,7 @@ def list_inspections(
     sort_by: Literal["created_at", "status", "source_id"] = "created_at",
     sort_order: Literal["asc", "desc"] = "desc",
 ) -> list[InspectionRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     filters = [Inspection.tenant_id == tenant_id]
     if status_filter is not None:
         filters.append(Inspection.status == status_filter)
@@ -418,11 +418,11 @@ def list_inspections(
 
 @router.get("/inspections/summary", response_model=InspectionSummaryRead)
 def inspection_summary(
-    request: Request, session: SessionDep, _principal: InspectionsReadDep
+    session: SessionDep, principal: InspectionsReadDep
 ) -> InspectionSummaryRead:
     rows = session.execute(
         select(Inspection.status, func.count())
-        .where(Inspection.tenant_id == request.app.state.settings.tenant_id)
+        .where(Inspection.tenant_id == principal.tenant_id)
         .group_by(Inspection.status)
     ).all()
     by_status = {inspection_status: count for inspection_status, count in rows}
@@ -436,10 +436,10 @@ def inspection_summary(
 
 @router.get("/inspections/{inspection_id}", response_model=InspectionRead)
 def get_inspection(
-    inspection_id: str, request: Request, session: SessionDep, _principal: InspectionsReadDep
+    inspection_id: str, session: SessionDep, principal: InspectionsReadDep
 ) -> InspectionRead:
     row = session.scalar(
-        _inspection_query(session, request.app.state.settings.tenant_id, inspection_id)
+        _inspection_query(session, principal.tenant_id, inspection_id)
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Inspection not found")
@@ -448,9 +448,9 @@ def get_inspection(
 
 @router.get("/inspections/{inspection_id}/image")
 def get_inspection_image(
-    inspection_id: str, request: Request, session: SessionDep, _principal: InspectionsReadDep
+    inspection_id: str, request: Request, session: SessionDep, principal: InspectionsReadDep
 ) -> FileResponse:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     row = session.scalar(
         select(Inspection).where(Inspection.id == inspection_id, Inspection.tenant_id == tenant_id)
     )
@@ -466,11 +466,10 @@ def get_inspection_image(
 @router.get("/inspections/{inspection_id}/reviews", response_model=list[ReviewRead])
 def list_reviews(
     inspection_id: str,
-    request: Request,
     session: SessionDep,
-    _principal: InspectionsReadDep,
+    principal: InspectionsReadDep,
 ) -> list[ReviewRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     inspection = session.scalar(
         select(Inspection).where(Inspection.id == inspection_id, Inspection.tenant_id == tenant_id)
     )
@@ -502,11 +501,10 @@ def list_reviews(
 def add_review(
     inspection_id: str,
     payload: ReviewCreate,
-    request: Request,
     session: SessionDep,
     principal: ReviewsWriteDep,
 ) -> Review:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     inspection = session.scalar(
         select(Inspection).where(Inspection.id == inspection_id, Inspection.tenant_id == tenant_id)
     )

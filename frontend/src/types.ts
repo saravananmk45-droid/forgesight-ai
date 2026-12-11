@@ -411,3 +411,10 @@ export type SimulationRunRecord = {
   created_by: string
   created_at: string
 }
+
+export type OidcPublicConfig = {
+  auth_mode: 'local' | 'hybrid' | 'keycloak'
+  oidc_enabled: boolean
+  issuer_url: string | null
+  client_id: string | null
+}

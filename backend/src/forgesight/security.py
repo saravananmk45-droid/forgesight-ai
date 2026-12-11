@@ -22,8 +22,9 @@ from sqlalchemy.orm import Session
 
 from forgesight.config import Settings
 from forgesight.db import get_session
-from forgesight.models import RevokedSession, UserAccount
-from forgesight.rbac import BOOTSTRAP_ROLES, permissions_for_roles
+from forgesight.models import AuditEvent, RevokedSession, Tenant, UserAccount
+from forgesight.oidc import JWKSCache, resolve_or_provision_oidc_user, verify_oidc_jwt
+from forgesight.rbac import BOOTSTRAP_ROLES, ensure_tenant_and_rbac, permissions_for_roles
 
 COOKIE_NAME = "forgesight_session"
 CSRF_COOKIE_NAME = "forgesight_csrf"
@@ -127,6 +128,7 @@ def issue_session(
     *,
     subject: str = "local-operator",
     user_id: str | None = None,
+    tenant_id: str | None = None,
     roles: tuple[str, ...] = BOOTSTRAP_ROLES,
 ) -> tuple[str, str]:
     csrf_token = secrets.token_urlsafe(32)
@@ -135,7 +137,7 @@ def issue_session(
             {
                 "sub": subject,
                 "uid": user_id,
-                "tenant_id": settings.tenant_id,
+                "tenant_id": tenant_id or settings.tenant_id,
                 "roles": list(roles),
                 "exp": int(time.time()) + SESSION_TTL_SECONDS,
                 "jti": str(uuid4()),
@@ -152,12 +154,109 @@ def issue_session(
     return f"{payload}.{_encode(signature)}", csrf_token
 
 
+def _record_oidc_failure_audit(
+    request: Request, *, actor: str, action: str, target_id: str
+) -> None:
+    session_factory = getattr(request.app.state, "session_factory", None)
+    settings: Settings = request.app.state.settings
+    if session_factory is None:
+        return
+    try:
+        with session_factory.begin() as audit_session:
+            ensure_tenant_and_rbac(audit_session, settings.tenant_id)
+            audit_session.add(
+                AuditEvent(
+                    tenant_id=settings.tenant_id,
+                    actor=actor[:200],
+                    action=action[:100],
+                    target_id=target_id[:100],
+                )
+            )
+    except SQLAlchemyError:
+        logger.warning("Could not persist OIDC authentication failure audit event")
+
+
+def _enforce_origin(request: Request, settings: Settings) -> None:
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("origin")
+        if origin is not None and origin not in settings.cors_origins:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Request origin is not allowed"
+            )
+
+
+def _authenticate_bearer_oidc(
+    request: Request,
+    bearer_token: str,
+    settings: Settings,
+    db_session: Session,
+) -> AuthPrincipal:
+    if settings.auth_mode == "local":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Bearer OIDC authentication is disabled in local auth mode",
+        )
+    if not bearer_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing bearer token",
+        )
+    rate_limiter: LoginRateLimiter = request.app.state.rate_limiter
+    client_host = request.client.host if request.client else "unknown"
+    rate_key = f"{client_host}:oidc"
+    rate_limiter.check(
+        rate_key,
+        max_attempts=settings.auth_rate_limit_max_attempts,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+    )
+    jwks_cache: JWKSCache = request.app.state.jwks_cache
+    try:
+        claims = verify_oidc_jwt(bearer_token, settings, jwks_cache)
+        user, db_roles, permissions, effective_tenant_id = resolve_or_provision_oidc_user(
+            db_session,
+            claims=claims,
+            configured_tenant_id=settings.tenant_id,
+        )
+    except HTTPException as exc:
+        if exc.status_code in {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN}:
+            rate_limiter.record_failure(
+                rate_key, window_seconds=settings.auth_rate_limit_window_seconds
+            )
+            detail_text = str(exc.detail)
+            if "tenant" not in detail_text.lower():
+                _record_oidc_failure_audit(
+                    request,
+                    actor=f"oidc:{client_host}",
+                    action="auth.oidc.failed",
+                    target_id=detail_text[:100],
+                )
+        raise
+
+    rate_limiter.reset(rate_key)
+    _enforce_origin(request, settings)
+    request.state.session_id = claims.jti or f"oidc:{claims.issuer}:{claims.subject}"
+    request.state.session_expires_at = claims.expires_at
+    principal = AuthPrincipal(
+        actor=user.username,
+        user_id=user.id,
+        tenant_id=effective_tenant_id,
+        roles=db_roles,
+        permissions=permissions,
+    )
+    request.state.principal = principal
+    return principal
+
+
 def require_principal(
     request: Request,
     session_cookie: Annotated[str | None, Security(SESSION_COOKIE_SECURITY)],
     db_session: Annotated[Session, Depends(get_session)],
 ) -> AuthPrincipal:
     settings: Settings = request.app.state.settings
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return _authenticate_bearer_oidc(request, auth_header[7:].strip(), settings, db_session)
+
     candidate = session_cookie or ""
     if not candidate:
         raise HTTPException(
@@ -180,16 +279,22 @@ def require_principal(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session; sign in again"
         ) from exc
+    claims_tenant_id = claims.get("tenant_id") if isinstance(claims, dict) else None
     if (
         not isinstance(claims, dict)
         or not isinstance(claims.get("sub"), str)
         or not claims["sub"]
         or not isinstance(claims.get("exp"), int)
         or claims["exp"] <= int(time.time())
-        or claims.get("tenant_id") != settings.tenant_id
+        or not isinstance(claims_tenant_id, str)
+        or not claims_tenant_id.strip()
         or not isinstance(claims.get("jti"), str)
         or not isinstance(claims.get("csrf"), str)
     ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired; sign in again"
+        )
+    if claims_tenant_id != settings.tenant_id and settings.auth_mode == "local":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired; sign in again"
         )
@@ -205,10 +310,17 @@ def require_principal(
         )
     try:
         revoked = db_session.get(RevokedSession, session_id)
+        if claims_tenant_id != settings.tenant_id:
+            tenant = db_session.get(Tenant, claims_tenant_id)
+            if tenant is None or tenant.status != "active":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Target tenant is inactive or unauthorized",
+                )
         user_id = claims.get("uid")
         if user_id is not None:
             user = db_session.get(UserAccount, str(user_id))
-            if user is None or user.tenant_id != settings.tenant_id or user.status != "active":
+            if user is None or user.tenant_id != claims_tenant_id or user.status != "active":
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="User account is inactive or unavailable",
@@ -227,12 +339,8 @@ def require_principal(
         )
     request.state.session_id = session_id
     request.state.session_expires_at = datetime.fromtimestamp(claims["exp"], UTC)
+    _enforce_origin(request, settings)
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
-        origin = request.headers.get("origin")
-        if origin is not None and origin not in settings.cors_origins:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Request origin is not allowed"
-            )
         cookie_token = request.cookies.get(CSRF_COOKIE_NAME, "")
         header_token = request.headers.get(CSRF_HEADER_NAME, "")
         expected_token = claims["csrf"]
@@ -253,7 +361,7 @@ def require_principal(
     principal = AuthPrincipal(
         actor=str(claims["sub"]),
         user_id=str(claims["uid"]) if isinstance(claims.get("uid"), str) else None,
-        tenant_id=settings.tenant_id,
+        tenant_id=claims_tenant_id,
         roles=roles,
         permissions=permissions_for_roles(roles),
     )

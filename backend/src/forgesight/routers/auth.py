@@ -19,6 +19,7 @@ from forgesight.models import (
     UserAccount,
     UserRoleAssignment,
 )
+from forgesight.oidc import JWKSCache, resolve_or_provision_oidc_user, verify_oidc_jwt
 from forgesight.rbac import BOOTSTRAP_ROLES, ROLE_PERMISSIONS, ensure_tenant_and_rbac
 from forgesight.routers.deps import (
     PrincipalDep,
@@ -83,6 +84,11 @@ def health(request: Request, session: SessionDep) -> dict[str, str]:
 @router.post("/auth/login")
 def login(payload: LoginRequest, request: Request, response: Response) -> dict[str, str]:
     settings: Settings = request.app.state.settings
+    if settings.auth_mode == "keycloak":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Local credential login is disabled; sign in with Keycloak",
+        )
     rate_limiter: LoginRateLimiter = request.app.state.rate_limiter
     client_host = request.client.host if request.client else "unknown"
     rate_key = f"{client_host}:{payload.username or 'api-key'}"
@@ -184,6 +190,133 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict[s
     return {"status": "authenticated"}
 
 
+@router.get("/auth/oidc/config")
+def oidc_config(request: Request) -> dict[str, object]:
+    settings: Settings = request.app.state.settings
+    issuer = settings.keycloak_issuer_url.strip().rstrip("/")
+    oidc_enabled = settings.auth_mode in {"hybrid", "keycloak"} and bool(issuer)
+    return {
+        "auth_mode": settings.auth_mode,
+        "oidc_enabled": oidc_enabled,
+        "issuer_url": issuer or None,
+        "client_id": settings.keycloak_client_id if oidc_enabled else None,
+    }
+
+
+@router.post("/auth/oidc/session")
+def oidc_exchange_session(
+    request: Request, response: Response, session: SessionDep
+) -> dict[str, object]:
+    settings: Settings = request.app.state.settings
+    if settings.auth_mode == "local":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Keycloak OIDC authentication is disabled in local auth mode",
+        )
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Bearer token required in Authorization header",
+        )
+    bearer_token = auth_header[7:].strip()
+    if not bearer_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Bearer token is empty",
+        )
+    rate_limiter: LoginRateLimiter = request.app.state.rate_limiter
+    client_host = request.client.host if request.client else "unknown"
+    rate_key = f"{client_host}:oidc"
+    rate_limiter.check(
+        rate_key,
+        max_attempts=settings.auth_rate_limit_max_attempts,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+    )
+    jwks_cache: JWKSCache = request.app.state.jwks_cache
+    try:
+        claims = verify_oidc_jwt(bearer_token, settings, jwks_cache)
+        user, db_roles, _permissions, resolved_tenant_id = resolve_or_provision_oidc_user(
+            session,
+            claims=claims,
+            configured_tenant_id=settings.tenant_id,
+        )
+    except HTTPException as exc:
+        if exc.status_code in {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN}:
+            rate_limiter.record_failure(
+                rate_key, window_seconds=settings.auth_rate_limit_window_seconds
+            )
+            detail_text = str(exc.detail)
+            if "tenant" not in detail_text.lower():
+                try:
+                    with request.app.state.session_factory.begin() as audit_session:
+                        ensure_tenant_and_rbac(audit_session, settings.tenant_id)
+                        audit_session.add(
+                            AuditEvent(
+                                tenant_id=settings.tenant_id,
+                                actor=f"oidc:{client_host}",
+                                action="auth.oidc.failed",
+                                target_id=detail_text[:100],
+                            )
+                        )
+                except SQLAlchemyError:
+                    logger.warning("Could not persist OIDC failure audit event")
+        raise
+
+    try:
+        session.execute(
+            delete(RevokedSession).where(RevokedSession.expires_at <= datetime.now(UTC))
+        )
+        session.add(
+            AuditEvent(
+                tenant_id=resolved_tenant_id,
+                actor=user.username,
+                action="auth.oidc.login",
+                target_id=user.id,
+            )
+        )
+        session.commit()
+    except SQLAlchemyError as exc:
+        session.rollback()
+        logger.exception("Could not persist OIDC login audit")
+        raise HTTPException(
+            status_code=503, detail="Authentication service is temporarily unavailable"
+        ) from exc
+
+    rate_limiter.reset(rate_key)
+    session_token, csrf_token = issue_session(
+        settings,
+        subject=user.username,
+        user_id=user.id,
+        tenant_id=resolved_tenant_id,
+        roles=db_roles,
+    )
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=session_token,
+        httponly=True,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=8 * 60 * 60,
+        path="/",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=csrf_token,
+        httponly=False,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=8 * 60 * 60,
+        path="/",
+    )
+    return {
+        "status": "authenticated",
+        "actor": user.username,
+        "tenant_id": resolved_tenant_id,
+        "roles": list(db_roles),
+    }
+
+
 @router.post("/auth/logout")
 def logout(
     request: Request, response: Response, session: SessionDep, principal: PrincipalDep
@@ -191,13 +324,13 @@ def logout(
     session.add(
         RevokedSession(
             session_id=request.state.session_id,
-            tenant_id=request.app.state.settings.tenant_id,
+            tenant_id=principal.tenant_id,
             expires_at=request.state.session_expires_at,
         )
     )
     session.add(
         AuditEvent(
-            tenant_id=request.app.state.settings.tenant_id,
+            tenant_id=principal.tenant_id,
             actor=principal.actor,
             action="auth.logout",
             target_id=principal.user_id or "local-session",
@@ -215,7 +348,7 @@ def logout(
             ) from lookup_error
         if (
             existing_revocation is None
-            or existing_revocation.tenant_id != request.app.state.settings.tenant_id
+            or existing_revocation.tenant_id != principal.tenant_id
         ):
             raise HTTPException(
                 status_code=503, detail="Logout state could not be confirmed; retry"
@@ -231,28 +364,28 @@ def logout(
 
 
 @router.get("/auth/session")
-def session_status(request: Request, principal: PrincipalDep) -> dict[str, object]:
+def session_status(principal: PrincipalDep) -> dict[str, object]:
     return {
         "status": "authenticated",
         "actor": principal.actor,
-        "tenant_id": request.app.state.settings.tenant_id,
+        "tenant_id": principal.tenant_id,
         "roles": list(principal.roles),
         "permissions": sorted(principal.permissions),
     }
 
 
 @router.get("/roles", response_model=list[RoleRead])
-def list_roles(request: Request, session: SessionDep, _principal: UsersManageDep) -> list[Role]:
-    ensure_tenant_and_rbac(session, request.app.state.settings.tenant_id)
+def list_roles(session: SessionDep, principal: UsersManageDep) -> list[Role]:
+    ensure_tenant_and_rbac(session, principal.tenant_id)
     session.commit()
     return list(session.scalars(select(Role).order_by(Role.name.asc())))
 
 
 @router.get("/users", response_model=list[UserRead])
 def list_users(
-    request: Request, session: SessionDep, _principal: UsersManageDep
+    session: SessionDep, principal: UsersManageDep
 ) -> list[UserRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     users = (
         session.scalars(
             select(UserAccount)
@@ -269,11 +402,10 @@ def list_users(
 @router.post("/users", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def create_user(
     payload: UserCreate,
-    request: Request,
     session: SessionDep,
     principal: UsersManageDep,
 ) -> UserRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     requested_roles = sorted(set(payload.roles))
     unknown_roles = [name for name in requested_roles if name not in ROLE_PERMISSIONS]
     if unknown_roles:
@@ -345,11 +477,10 @@ def create_user(
 def update_user_status(
     user_id: str,
     payload: UserStatusUpdate,
-    request: Request,
     session: SessionDep,
     principal: UsersManageDep,
 ) -> UserRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     user = session.scalar(
         select(UserAccount)
         .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
@@ -357,6 +488,15 @@ def update_user_status(
     )
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    target_roles = {assignment.role.name for assignment in user.role_assignments}
+    if (
+        "platform_super_admin" in target_roles
+        and "platform_super_admin" not in principal.roles
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only platform_super_admin may update platform_super_admin status",
+        )
     user.status = payload.status
     session.add(
         AuditEvent(

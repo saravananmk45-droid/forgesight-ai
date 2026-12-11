@@ -15,6 +15,7 @@ import type {
   ModelStatus,
   ModelVersionRecord,
   NotificationRecord,
+  OidcPublicConfig,
   ProcessFingerprintRecord,
   ProcessMeasurement,
   ProcessMeasurementAssociation,
@@ -51,6 +52,12 @@ function responseErrorMessage(body: unknown, status: number) {
   return `Request failed (${status})`
 }
 
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
 async function fetchApi(path: string, init?: RequestInit) {
   let response: Response
   try {
@@ -62,6 +69,9 @@ async function fetchApi(path: string, init?: RequestInit) {
     throw cause
   }
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith('/auth/')) {
+      unauthorizedHandler?.()
+    }
     let body: unknown
     try { body = await response.json() } catch { /* use HTTP status when no JSON body exists */ }
     throw new Error(responseErrorMessage(body, response.status))
@@ -72,7 +82,7 @@ async function fetchApi(path: string, init?: RequestInit) {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase()
   const headers = new Headers(init?.headers)
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && path !== '/auth/login') {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && path !== '/auth/login' && path !== '/auth/oidc/session') {
     const csrfCookie = document.cookie.split('; ').find(cookie => cookie.startsWith('forgesight_csrf='))
     headers.set('X-ForgeSight-CSRF', csrfCookie?.slice('forgesight_csrf='.length) || '')
   }
@@ -90,6 +100,7 @@ async function requestInspections(params: URLSearchParams) {
 
 export const api = {
   session: () => request<SessionInfo>('/auth/session'),
+  oidcConfig: () => request<OidcPublicConfig>('/auth/oidc/config'),
   health: () => request<ServiceHealth>('/health'),
   login: (apiKey: string) => request<{ status: string }>('/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api_key: apiKey }),
@@ -97,6 +108,11 @@ export const api = {
   loginUser: (username: string, password: string) => request<{ status: string }>('/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }),
   }),
+  exchangeOidcSession: (accessToken: string) =>
+    request<{ status: string; actor: string; tenant_id: string; roles: string[] }>('/auth/oidc/session', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }),
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
 
   roles: () => request<RoleRecord[]>('/roles'),

@@ -703,6 +703,8 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
     expected = {
         "/api/v1/health": {"get": {"200", "503"}},
         "/api/v1/auth/login": {"post": {"200", "401", "422", "503"}},
+        "/api/v1/auth/oidc/config": {"get": {"200"}},
+        "/api/v1/auth/oidc/session": {"post": {"200", "401", "403", "429", "503"}},
         "/api/v1/auth/logout": {"post": {"200", "401", "403"}},
         "/api/v1/auth/session": {"get": {"200"}},
         "/api/v1/roles": {"get": {"200"}},
@@ -817,7 +819,12 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
             operation = operations[method]
             documented_responses = set(operation["responses"])
             assert required_responses <= documented_responses, f"{method.upper()} {path}"
-            if path in {"/api/v1/health", "/api/v1/auth/login"}:
+            if path in {
+                "/api/v1/health",
+                "/api/v1/auth/login",
+                "/api/v1/auth/oidc/config",
+                "/api/v1/auth/oidc/session",
+            }:
                 assert "security" not in operation
             else:
                 assert operation["security"] == [{"ForgeSightSessionCookie": []}]

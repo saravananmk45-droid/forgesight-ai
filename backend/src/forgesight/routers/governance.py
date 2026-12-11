@@ -107,7 +107,7 @@ def _model_version_read(row: ModelVersion) -> ModelVersionRead:
 
 
 @router.get("/model")
-def model_status(request: Request, _principal: ModelsReadDep) -> dict[str, object]:
+def model_status(request: Request, principal: ModelsReadDep) -> dict[str, object]:
     metadata = request.app.state.model.metadata()
     if metadata is None:
         return {
@@ -120,9 +120,9 @@ def model_status(request: Request, _principal: ModelsReadDep) -> dict[str, objec
 
 @router.get("/datasets", response_model=list[DatasetRead])
 def list_datasets(
-    request: Request, session: SessionDep, _principal: DatasetsReadDep
+    request: Request, session: SessionDep, principal: DatasetsReadDep
 ) -> list[Dataset]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     return list(
         session.scalars(
             select(Dataset).where(Dataset.tenant_id == tenant_id).order_by(Dataset.name.asc())
@@ -134,7 +134,7 @@ def list_datasets(
 def create_dataset(
     payload: DatasetCreate, request: Request, session: SessionDep, principal: DatasetsWriteDep
 ) -> Dataset:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     dataset = Dataset(
         tenant_id=tenant_id,
@@ -167,9 +167,9 @@ def create_dataset(
 
 @router.get("/datasets/{dataset_id}/versions", response_model=list[DatasetVersionRead])
 def list_dataset_versions(
-    dataset_id: str, request: Request, session: SessionDep, _principal: DatasetsReadDep
+    dataset_id: str, request: Request, session: SessionDep, principal: DatasetsReadDep
 ) -> list[DatasetVersionRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     dataset = session.scalar(
         select(Dataset).where(Dataset.id == dataset_id, Dataset.tenant_id == tenant_id)
     )
@@ -195,7 +195,7 @@ def create_dataset_version(
     session: SessionDep,
     principal: DatasetsWriteDep,
 ) -> DatasetVersionRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     dataset = session.scalar(
         select(Dataset).where(Dataset.id == dataset_id, Dataset.tenant_id == tenant_id)
     )
@@ -256,9 +256,9 @@ def create_dataset_version(
 
 @router.get("/models", response_model=list[AIModelRead])
 def list_models(
-    request: Request, session: SessionDep, _principal: ModelsReadDep
+    request: Request, session: SessionDep, principal: ModelsReadDep
 ) -> list[AIModel]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     return list(
         session.scalars(
             select(AIModel).where(AIModel.tenant_id == tenant_id).order_by(AIModel.name.asc())
@@ -270,7 +270,7 @@ def list_models(
 def create_model(
     payload: AIModelCreate, request: Request, session: SessionDep, principal: ModelsWriteDep
 ) -> AIModel:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     asset_id: str | None = None
     if payload.asset_external_id is not None:
@@ -316,9 +316,9 @@ def create_model(
 
 @router.get("/models/{model_id}/versions", response_model=list[ModelVersionRead])
 def list_model_versions(
-    model_id: str, request: Request, session: SessionDep, _principal: ModelsReadDep
+    model_id: str, request: Request, session: SessionDep, principal: ModelsReadDep
 ) -> list[ModelVersionRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ai_model = session.scalar(
         select(AIModel).where(AIModel.id == model_id, AIModel.tenant_id == tenant_id)
     )
@@ -344,7 +344,7 @@ def create_model_version(
     session: SessionDep,
     principal: ModelsWriteDep,
 ) -> ModelVersionRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ai_model = session.scalar(
         select(AIModel).where(AIModel.id == model_id, AIModel.tenant_id == tenant_id)
     )
@@ -471,7 +471,7 @@ def transition_model_version(
     session: SessionDep,
     principal: ModelsLifecycleDep,
 ) -> ModelVersionRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     version = session.scalar(
         select(ModelVersion).where(
             ModelVersion.id == version_id,
@@ -533,11 +533,11 @@ def transition_model_version(
 def list_approvals(
     request: Request,
     session: SessionDep,
-    _principal: ApprovalsReadDep,
+    principal: ApprovalsReadDep,
     decision: str | None = Query(default=None),
     target_type: str | None = Query(default=None),
 ) -> list[Approval]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     query = select(Approval).where(Approval.tenant_id == tenant_id)
     if decision is not None:
         query = query.where(Approval.decision == decision)
@@ -553,7 +553,7 @@ def create_approval(
     session: SessionDep,
     principal: ApprovalsRequestDep,
 ) -> Approval:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     expires_at = _as_utc(payload.expires_at) if payload.expires_at else None
     if expires_at is not None and expires_at <= datetime.now(UTC):
@@ -595,7 +595,7 @@ def decide_approval(
     session: SessionDep,
     principal: ApprovalsDecideDep,
 ) -> Approval:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     approval = session.scalar(
         select(Approval).where(Approval.id == approval_id, Approval.tenant_id == tenant_id)
     )

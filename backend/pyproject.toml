@@ -17,6 +17,7 @@ dependencies = [
   "pillow>=13.0,<14.0",
   "numpy>=1.26,<3.0",
   "psycopg[binary]>=3.2,<4.0",
+  "PyJWT[crypto]>=2.9,<3.0",
 ]
 
 [project.optional-dependencies]

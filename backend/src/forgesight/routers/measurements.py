@@ -105,7 +105,7 @@ def create_process_measurement(
     session: SessionDep,
     principal: MeasurementsWriteDep,
 ) -> ProcessMeasurementRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     asset = session.scalar(
         select(Asset).where(
             Asset.tenant_id == tenant_id, Asset.external_id == asset_external_id
@@ -241,10 +241,10 @@ def list_process_measurements(
     asset_external_id: str,
     request: Request,
     session: SessionDep,
-    _principal: MeasurementsReadDep,
+    principal: MeasurementsReadDep,
     limit: int = 100,
 ) -> list[ProcessMeasurementRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     asset = session.scalar(
         select(Asset).where(
             Asset.tenant_id == tenant_id, Asset.external_id == asset_external_id
@@ -270,9 +270,9 @@ def list_measurement_associations(
     inspection_id: str,
     request: Request,
     session: SessionDep,
-    _principal: InspectionsReadDep,
+    principal: InspectionsReadDep,
 ) -> list[ProcessMeasurementAssociationRead]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     inspection = session.scalar(
         select(Inspection).where(
             Inspection.id == inspection_id, Inspection.tenant_id == tenant_id
@@ -328,7 +328,7 @@ def create_measurement_association(
     session: SessionDep,
     principal: AssociationsWriteDep,
 ) -> ProcessMeasurementAssociationRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     inspection = session.scalar(
         select(Inspection).where(
             Inspection.id == inspection_id, Inspection.tenant_id == tenant_id
@@ -499,7 +499,7 @@ def retract_measurement_association(
     session: SessionDep,
     principal: AssociationsWriteDep,
 ) -> ProcessMeasurementAssociationRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     association = session.scalar(
         select(ProcessMeasurementAssociation)
         .join(

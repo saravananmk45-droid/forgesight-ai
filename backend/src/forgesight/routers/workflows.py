@@ -69,9 +69,9 @@ def _as_utc(value: datetime) -> datetime:
 
 @router.get("/workflows", response_model=list[WorkflowRead])
 def list_workflows(
-    request: Request, session: SessionDep, _principal: WorkflowsReadDep
+    request: Request, session: SessionDep, principal: WorkflowsReadDep
 ) -> list[Workflow]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     return list(
         session.scalars(
             select(Workflow).where(Workflow.tenant_id == tenant_id).order_by(Workflow.name.asc())
@@ -86,7 +86,7 @@ def create_workflow(
     session: SessionDep,
     principal: WorkflowsWriteDep,
 ) -> Workflow:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     workflow = Workflow(
         tenant_id=tenant_id,
@@ -121,10 +121,10 @@ def create_workflow(
 def list_workflow_executions(
     request: Request,
     session: SessionDep,
-    _principal: WorkflowsReadDep,
+    principal: WorkflowsReadDep,
     status_filter: str | None = Query(default=None, alias="status"),
 ) -> list[WorkflowExecution]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     query = select(WorkflowExecution).where(WorkflowExecution.tenant_id == tenant_id)
     if status_filter is not None:
         query = query.where(WorkflowExecution.status == status_filter)
@@ -142,7 +142,7 @@ def create_workflow_execution(
     session: SessionDep,
     principal: WorkflowsWriteDep,
 ) -> WorkflowExecution:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
 
     if payload.workflow_id is not None:
@@ -217,7 +217,7 @@ def transition_workflow_execution(
     session: SessionDep,
     principal: WorkflowsWriteDep,
 ) -> WorkflowExecution:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     execution = session.scalar(
         select(WorkflowExecution).where(
             WorkflowExecution.id == execution_id,
@@ -284,10 +284,10 @@ def transition_workflow_execution(
 def list_notifications(
     request: Request,
     session: SessionDep,
-    _principal: WorkflowsReadDep,
+    principal: WorkflowsReadDep,
     delivery_status: str | None = Query(default=None),
 ) -> list[Notification]:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     query = select(Notification).where(Notification.tenant_id == tenant_id)
     if delivery_status is not None:
         query = query.where(Notification.delivery_status == delivery_status)
@@ -301,7 +301,7 @@ def acknowledge_notification(
     session: SessionDep,
     principal: WorkflowsReadDep,
 ) -> Notification:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     notification = session.scalar(
         select(Notification).where(
             Notification.id == notification_id, Notification.tenant_id == tenant_id
@@ -329,7 +329,7 @@ def acknowledge_notification(
 def list_audit_events(
     request: Request,
     session: SessionDep,
-    _principal: AuditReadDep,
+    principal: AuditReadDep,
     limit: int = 100,
     action: str | None = Query(default=None, min_length=1, max_length=100),
     actor: str | None = Query(default=None, min_length=1, max_length=200),
@@ -337,7 +337,7 @@ def list_audit_events(
 ) -> list[dict[str, object]]:
     if not 1 <= limit <= 500:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     query = select(AuditEvent).where(AuditEvent.tenant_id == tenant_id)
     if action is not None:
         query = query.where(AuditEvent.action == action)
@@ -362,11 +362,11 @@ def list_audit_events(
 def inspection_report(
     request: Request,
     session: SessionDep,
-    _principal: ReportsReadDep,
+    principal: ReportsReadDep,
     from_date: datetime | None = None,
     to_date: datetime | None = None,
 ) -> InspectionReportRead:
-    tenant_id = request.app.state.settings.tenant_id
+    tenant_id = principal.tenant_id
     from_utc = _as_utc(from_date) if from_date else None
     to_utc = _as_utc(to_date) if to_date else None
     if from_utc is not None and to_utc is not None and to_utc < from_utc:
