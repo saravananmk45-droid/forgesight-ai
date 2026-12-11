@@ -1,11 +1,13 @@
-"""Initial transactional domain model; media bytes live outside SQL."""
+"""Relational domain models for ForgeSight AI; media bytes live outside SQL."""
 
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -22,23 +24,403 @@ def now_utc() -> datetime:
     return datetime.now(UTC)
 
 
-class Asset(Base):
-    __tablename__ = "assets"
+class Tenant(Base):
+    __tablename__ = "tenants"
     __table_args__ = (
-        UniqueConstraint("tenant_id", "external_id", name="uq_asset_tenant_external"),
+        CheckConstraint("status IN ('active', 'suspended', 'archived')", name="ck_tenant_status"),
     )
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
-    external_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
-    asset_type: Mapped[str] = mapped_column(String(40), nullable=False, default="workstation")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
     )
 
-    inspections: Mapped[list["Inspection"]] = relationship(back_populates="asset")
-    measurements: Mapped[list["ProcessMeasurement"]] = relationship(back_populates="asset")
+
+class Role(Base):
+    __tablename__ = "roles"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    role_permissions: Mapped[list["RolePermission"]] = relationship(
+        back_populates="role", cascade="all, delete-orphan"
+    )
+
+
+class Permission(Base):
+    __tablename__ = "permissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    code: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+
+
+class RolePermission(Base):
+    __tablename__ = "role_permissions"
+
+    role_id: Mapped[str] = mapped_column(
+        ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True
+    )
+    permission_id: Mapped[str] = mapped_column(
+        ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True
+    )
+
+    role: Mapped[Role] = relationship(back_populates="role_permissions")
+    permission: Mapped[Permission] = relationship()
+
+
+class UserAccount(Base):
+    __tablename__ = "user_accounts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "username", name="uq_user_tenant_username"),
+        UniqueConstraint("tenant_id", "email", name="uq_user_tenant_email"),
+        CheckConstraint("status IN ('active', 'disabled', 'locked')", name="ck_user_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    username: Mapped[str] = mapped_column(String(100), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False
+    )
+
+    role_assignments: Mapped[list["UserRoleAssignment"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class UserRoleAssignment(Base):
+    __tablename__ = "user_role_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "role_id",
+            "scope_asset_id",
+            name="uq_user_role_scope",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role_id: Mapped[str] = mapped_column(
+        ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False
+    )
+    scope_asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=True
+    )
+    assigned_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    user: Mapped[UserAccount] = relationship(back_populates="role_assignments")
+    role: Mapped[Role] = relationship()
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "external_id", name="uq_asset_tenant_external"),
+        CheckConstraint(
+            "asset_type IN ('plant', 'line', 'workstation', 'machine')",
+            name="ck_asset_type",
+        ),
+        CheckConstraint(
+            "lifecycle_status IN ('active', 'inactive', 'retired')",
+            name="ck_asset_lifecycle_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    parent_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    external_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    asset_type: Mapped[str] = mapped_column(String(40), nullable=False, default="workstation")
+    lifecycle_status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    parent: Mapped["Asset | None"] = relationship(
+        remote_side=[id], back_populates="children"
+    )
+    children: Mapped[list["Asset"]] = relationship(
+        back_populates="parent", passive_deletes="all"
+    )
+    inspections: Mapped[list["Inspection"]] = relationship(
+        back_populates="asset", passive_deletes="all"
+    )
+    measurements: Mapped[list["ProcessMeasurement"]] = relationship(
+        back_populates="asset", passive_deletes="all"
+    )
+    maintenance_records: Mapped[list["MaintenanceRecord"]] = relationship(
+        back_populates="asset", passive_deletes="all"
+    )
+
+
+class Product(Base):
+    __tablename__ = "products"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "product_code", "variant_code", "revision", name="uq_product_variant_rev"
+        ),
+        CheckConstraint("status IN ('active', 'retired')", name="ck_product_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    product_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    variant_code: Mapped[str] = mapped_column(String(100), nullable=False, default="default")
+    revision: Mapped[str] = mapped_column(String(40), nullable=False, default="1.0")
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    effective_from: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    components: Mapped[list["Component"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan"
+    )
+
+
+class Component(Base):
+    __tablename__ = "components"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "product_id", "component_code", "revision", name="uq_component_rev"
+        ),
+        CheckConstraint("status IN ('active', 'retired')", name="ck_component_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    product_id: Mapped[str] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    component_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    revision: Mapped[str] = mapped_column(String(40), nullable=False, default="1.0")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    effective_from: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    product: Mapped[Product] = relationship(back_populates="components")
+
+
+class ProductionBatch(Base):
+    __tablename__ = "production_batches"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "batch_code", name="uq_batch_tenant_code"),
+        CheckConstraint(
+            "status IN ('open', 'completed', 'on_hold', 'closed')",
+            name="ck_production_batch_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    product_id: Mapped[str | None] = mapped_column(
+        ForeignKey("products.id", ondelete="RESTRICT"), nullable=True
+    )
+    batch_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    source_system: Mapped[str] = mapped_column(String(100), nullable=False, default="manual")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="open")
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class MaintenanceRecord(Base):
+    __tablename__ = "maintenance_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "asset_id", "source_system", "source_id", name="uq_maintenance_source"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    source_system: Mapped[str] = mapped_column(String(100), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(80), nullable=False)
+    summary: Mapped[str] = mapped_column(String(1000), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    asset: Mapped[Asset] = relationship(back_populates="maintenance_records")
+
+
+class Dataset(Base):
+    __tablename__ = "datasets"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_dataset_tenant_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    domain_stage: Mapped[str] = mapped_column(String(60), nullable=False, default="benchmark")
+    description: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    versions: Mapped[list["DatasetVersion"]] = relationship(back_populates="dataset")
+
+
+class DatasetVersion(Base):
+    __tablename__ = "dataset_versions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "dataset_id", "version", name="uq_dataset_version"),
+        CheckConstraint(
+            "status IN ('draft', 'validated', 'approved', 'retired')",
+            name="ck_dataset_version_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    version: Mapped[str] = mapped_column(String(80), nullable=False)
+    source_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    license_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    rights_reference: Mapped[str] = mapped_column(String(500), nullable=False)
+    rights_reviewed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    acquisition_date: Mapped[str] = mapped_column(String(20), nullable=False)
+    manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    manifest_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    image_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    normal_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    anomaly_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    split_counts_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="validated")
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    dataset: Mapped[Dataset] = relationship(back_populates="versions")
+
+
+class AIModel(Base):
+    __tablename__ = "ai_models"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_ai_model_tenant_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    task_type: Mapped[str] = mapped_column(String(60), nullable=False, default="anomaly")
+    asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=True
+    )
+    product_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    description: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    versions: Mapped[list["ModelVersion"]] = relationship(back_populates="ai_model")
+
+
+class ModelVersion(Base):
+    __tablename__ = "model_versions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "ai_model_id", "version", name="uq_ai_model_version"),
+        CheckConstraint(
+            "status IN ('draft', 'evaluated', 'approved', 'deployed', 'retired', 'rejected')",
+            name="ck_model_version_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    ai_model_id: Mapped[str] = mapped_column(
+        ForeignKey("ai_models.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    dataset_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey("dataset_versions.id", ondelete="RESTRICT"), nullable=True
+    )
+    version: Mapped[str] = mapped_column(String(80), nullable=False)
+    artifact_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    preprocessing_version: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="grayscale-64x64-v1"
+    )
+    threshold: Mapped[float] = mapped_column(Float, nullable=False, default=0.35)
+    metrics_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    intended_use: Mapped[str] = mapped_column(String(500), nullable=False)
+    limitations: Mapped[str] = mapped_column(String(1000), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+    ai_model: Mapped[AIModel] = relationship(back_populates="versions")
 
 
 class ProcessMeasurement(Base):
@@ -47,7 +429,11 @@ class ProcessMeasurement(Base):
     __tablename__ = "process_measurements"
     __table_args__ = (
         UniqueConstraint(
-            "tenant_id", "asset_id", "source_system", "source_id", "parameter",
+            "tenant_id",
+            "asset_id",
+            "source_system",
+            "source_id",
+            "parameter",
             name="uq_measurement_source_parameter_per_asset",
         ),
         Index("ix_measurement_tenant_asset_observed", "tenant_id", "asset_id", "observed_at"),
@@ -159,7 +545,12 @@ class Prediction(Base):
     inspection_id: Mapped[str] = mapped_column(
         ForeignKey("inspections.id", ondelete="CASCADE"), unique=True
     )
+    model_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey("model_versions.id", ondelete="SET NULL"), nullable=True
+    )
     model_version: Mapped[str] = mapped_column(String(100), nullable=False)
+    artifact_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    dataset_manifest_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(40), nullable=False)
     score: Mapped[float | None] = mapped_column(nullable=True)
     threshold: Mapped[float | None] = mapped_column(nullable=True)
@@ -187,6 +578,284 @@ class Review(Base):
     )
 
     inspection: Mapped[Inspection] = relationship(back_populates="reviews")
+
+
+class Workflow(Base):
+    __tablename__ = "workflows"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_workflow_tenant_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    escalation_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=120)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class WorkflowExecution(Base):
+    __tablename__ = "workflow_executions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('open', 'assigned', 'investigating', 'pending_approval', "
+            "'escalated', 'closed', 'rejected')",
+            name="ck_workflow_exec_status",
+        ),
+        Index("ix_workflow_exec_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    workflow_id: Mapped[str | None] = mapped_column(
+        ForeignKey("workflows.id", ondelete="SET NULL"), nullable=True
+    )
+    target_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    title: Mapped[str] = mapped_column(String(250), nullable=False)
+    status: Mapped[str] = mapped_column(String(40), nullable=False, default="open")
+    priority: Mapped[str] = mapped_column(String(30), nullable=False, default="medium")
+    assignee_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="SET NULL"), nullable=True
+    )
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('pending', 'approved', 'rejected', 'invalidated')",
+            name="ck_approval_decision",
+        ),
+        Index("ix_approval_tenant_target", "tenant_id", "target_type", "target_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    scope_summary: Mapped[str] = mapped_column(String(300), nullable=False)
+    reason: Mapped[str] = mapped_column(String(1000), nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    approver_actor: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    decision: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    decision_reason: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        CheckConstraint(
+            "delivery_status IN ('pending', 'delivered', 'failed', 'acknowledged')",
+            name="ck_notification_delivery_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    recipient_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="SET NULL"), nullable=True
+    )
+    channel: Mapped[str] = mapped_column(String(40), nullable=False, default="in_app")
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    message: Mapped[str] = mapped_column(String(1000), nullable=False)
+    delivery_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ProcessFingerprint(Base):
+    __tablename__ = "process_fingerprints"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "asset_id", "product_code", "version", name="uq_fingerprint_scope_ver"
+        ),
+        CheckConstraint("status IN ('draft', 'approved', 'retired')", name="ck_fingerprint_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False
+    )
+    product_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    version: Mapped[str] = mapped_column(String(60), nullable=False)
+    envelope_json: Mapped[str] = mapped_column(Text, nullable=False)
+    artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    sample_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class InvestigationPacket(Base):
+    __tablename__ = "investigation_packets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    inspection_id: Mapped[str] = mapped_column(
+        ForeignKey("inspections.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    summary_json: Mapped[str] = mapped_column(Text, nullable=False)
+    candidate_factors_json: Mapped[str] = mapped_column(Text, nullable=False)
+    epistemic_notice: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class QualityMemoryEntry(Base):
+    __tablename__ = "quality_memory_entries"
+    __table_args__ = (
+        CheckConstraint(
+            "adjudication_status IN ('pending', 'adjudicated', 'promoted', 'rejected')",
+            name="ck_quality_memory_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    inspection_id: Mapped[str] = mapped_column(
+        ForeignKey("inspections.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    review_id: Mapped[str] = mapped_column(
+        ForeignKey("reviews.id", ondelete="RESTRICT"), nullable=False
+    )
+    defect_category: Mapped[str] = mapped_column(String(100), nullable=False)
+    adjudication_status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="pending"
+    )
+    adjudicated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    promoted_dataset_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey("dataset_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    notes: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class QualityForecast(Base):
+    __tablename__ = "quality_forecasts"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('computed', 'insufficient_data')",
+            name="ck_quality_forecast_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    product_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    horizon_inspections: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    sample_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    slope_per_inspection: Mapped[float | None] = mapped_column(Float, nullable=True)
+    projected_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    uncertainty_lower: Mapped[float | None] = mapped_column(Float, nullable=True)
+    uncertainty_upper: Mapped[float | None] = mapped_column(Float, nullable=True)
+    risk_band: Mapped[str] = mapped_column(String(30), nullable=False, default="unknown")
+    summary_json: Mapped[str] = mapped_column(Text, nullable=False)
+    epistemic_notice: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class AdaptiveInspectionPlan(Base):
+    __tablename__ = "adaptive_inspection_plans"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('proposed', 'approved', 'rejected', 'retired')",
+            name="ck_adaptive_plan_status",
+        ),
+        CheckConstraint("mandatory_floor >= 0.1", name="ck_adaptive_plan_floor"),
+        CheckConstraint(
+            "recommended_rate >= mandatory_floor AND recommended_rate <= 1.0",
+            name="ck_adaptive_plan_rate_bounds",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    product_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    mandatory_floor: Mapped[float] = mapped_column(Float, nullable=False, default=0.2)
+    recommended_rate: Mapped[float] = mapped_column(Float, nullable=False)
+    rationale: Mapped[str] = mapped_column(String(1000), nullable=False)
+    evidence_json: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="proposed")
+    proposed_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SimulationRun(Base):
+    __tablename__ = "simulation_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    product_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    scenario_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    inputs_json: Mapped[str] = mapped_column(Text, nullable=False)
+    outputs_json: Mapped[str] = mapped_column(Text, nullable=False)
+    uncertainty_notice: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
 
 
 class AuditEvent(Base):

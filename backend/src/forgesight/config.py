@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./storage/forgesight.db"
     storage_path: Path = Path("./storage")
     model_path: Path = Path("./storage/models/current.npz")
+    auto_create_schema: bool = False
+    auth_rate_limit_max_attempts: int = Field(default=10, ge=1, le=1000)
+    auth_rate_limit_window_seconds: int = Field(default=300, ge=10, le=3600)
     max_image_bytes: int = Field(default=10_485_760, gt=0, le=52_428_800)
     allowed_origins: str = "http://localhost:5173"
 
@@ -52,6 +55,10 @@ class Settings(BaseSettings):
     def reject_debug_in_production(self) -> "Settings":
         if self.app_env == "production" and self.app_debug:
             raise ValueError("APP_DEBUG must be false in production")
+        if self.app_env == "production" and self.auto_create_schema:
+            raise ValueError(
+                "AUTO_CREATE_SCHEMA must be false in production; run Alembic migrations"
+            )
         if self.app_env == "production":
             try:
                 database_url = make_url(self.database_url)

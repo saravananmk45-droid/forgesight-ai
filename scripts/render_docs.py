@@ -1,4 +1,4 @@
-"""Build the seven consolidated, print-ready ForgeSight PDF deliverables."""
+"""Build the eight consolidated, print-ready ForgeSight AI PDF deliverables."""
 
 from __future__ import annotations
 
@@ -9,67 +9,117 @@ from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+CONSOLIDATED_DIR = ROOT / "docs" / "consolidated"
 OUT = ROOT / "docs" / "pdf"
 
-DOCUMENTS: dict[str, tuple[str, ...]] = {
-    "ForgeSight_BRD": (
-        "BRD_ForgeSight_AI.md",
-        "User_Stories_ForgeSight_AI.md",
-        "Requirements_Traceability_Matrix.md",
-        "Novelty_and_Competitive_Research.md",
-        "Dataset_Strategy.md",
+DOCUMENTS: dict[str, tuple[str, str, str]] = {
+    "ForgeSight_01_Business_Requirements_Document": (
+        "01_Complete_Business_Requirements_Document.md",
+        "FS-DOC-01",
+        "Complete Business Requirements Document (BRD)",
     ),
-    "ForgeSight_Architecture": (
-        "Architecture_ForgeSight_AI.md",
-        "Database_Design.md",
-        "adr/ADR-0001-initial-technology-stack.md",
-        "adr/ADR-0002-advisory-read-only-industrial-boundary.md",
-        "adr/ADR-0003-provenance-and-license-gate.md",
+    "ForgeSight_02_User_Stories_and_Acceptance_Criteria": (
+        "02_User_Stories_and_Acceptance_Criteria.md",
+        "FS-DOC-02",
+        "User Stories and Acceptance Criteria",
     ),
-    "ForgeSight_Technical_Specification": (
-        "API_and_Integration_Specification.md",
-        "AI_ML_Architecture.md",
-        "Workflow_Specification.md",
-        "Security_and_Governance.md",
+    "ForgeSight_03_Frontend_Development_Specification": (
+        "03_Frontend_Development_Specification.md",
+        "FS-DOC-03",
+        "Frontend Development and Technical Specification",
     ),
-    "ForgeSight_Development_Implementation": (
-        "Project_Inventory.md",
-        "Development_Roadmap.md",
-        "M1_Implementation_Report.md",
-        "../PROJECT_PROGRESS.md",
-        "../DEVELOPMENT_LOG.md",
+    "ForgeSight_04_Backend_Development_Specification": (
+        "04_Backend_Development_Specification.md",
+        "FS-DOC-04",
+        "Backend Development and Technical Specification",
     ),
-    "ForgeSight_Testing_Quality_Assurance": (
-        "Testing_and_Acceptance.md",
-        "Documentation_Audit_Report.md",
+    "ForgeSight_05_Overall_Technology_Stack": (
+        "05_Overall_Technology_Stack.md",
+        "FS-DOC-05",
+        "Overall Technology Stack",
     ),
-    "ForgeSight_Deployment_Operations": (
-        "Deployment_Strategy.md",
-        "Environment_Setup_Guide.md",
-        "API_Keys_and_Service_Configuration.md",
+    "ForgeSight_06_System_Architecture_and_Design": (
+        "06_System_Architecture_and_Design.md",
+        "FS-DOC-06",
+        "System Architecture and Design",
     ),
-    "ForgeSight_User_Guide": ("User_Guide.md",),
+    "ForgeSight_07_Testing_and_QA_Strategy": (
+        "07_Testing_and_QA_Strategy.md",
+        "FS-DOC-07",
+        "Testing and Quality Assurance Strategy",
+    ),
+    "ForgeSight_08_User_Guide_and_Project_Explanation": (
+        "08_Complete_User_Guide_and_Project_Explanation.md",
+        "FS-DOC-08",
+        "Complete ForgeSight AI User Guide and Project Explanation",
+    ),
 }
 
 
 def inline(text: str) -> str:
-    text = escape(text)
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', text)
-    text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
-    text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
-    text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", text)
-    return text
+    tokens: list[str] = []
+
+    def stash_code(match: re.Match[str]) -> str:
+        idx = len(tokens)
+        tokens.append(f"<code>{escape(match.group(1))}</code>")
+        return f"\x00CODE{idx}\x00"
+
+    protected = re.sub(r"`([^`]+)`", stash_code, text)
+    escaped = escape(protected)
+    escaped = re.sub(
+        r"\[([^\]]+)\]\(([^)]+)\)",
+        lambda m: f'<a href="{escape(m.group(2), quote=True)}">{m.group(1)}</a>',
+        escaped,
+    )
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", escaped)
+    for idx, code_html in enumerate(tokens):
+        escaped = escaped.replace(f"\x00CODE{idx}\x00", code_html)
+    return escaped
 
 
-def render(md: str) -> str:
+def split_table_row(row: str) -> list[str]:
+    trimmed = row.strip().removeprefix("|").removesuffix("|")
+    return [cell.strip() for cell in re.split(r"(?<!\\)\|", trimmed)]
+
+
+def render_svg_figure(caption: str, rel_path: str, base_dir: Path) -> str:
+    svg_path = (base_dir / rel_path).resolve()
+    if not svg_path.is_relative_to(ROOT.resolve()) or not svg_path.is_file():
+        raise FileNotFoundError(f"Missing diagram asset: {rel_path}")
+    svg_markup = svg_path.read_text(encoding="utf-8")
+    svg_markup = re.sub(r"<\?xml[^>]*\?>", "", svg_markup).strip()
+    return (
+        '<figure class="diagram-figure">'
+        f'<div class="diagram-canvas">{svg_markup}</div>'
+        f"<figcaption>{inline(caption)}</figcaption>"
+        "</figure>"
+    )
+
+
+def render_markdown(md: str, base_dir: Path) -> tuple[str, list[tuple[int, str, str]]]:
     lines = md.splitlines()
     out: list[str] = []
+    toc_entries: list[tuple[int, str, str]] = []
+    slug_counts: dict[str, int] = {}
     i = 0
+    first_h1_skipped = False
+
     while i < len(lines):
         line = lines[i]
-        if not line.strip() or line.strip() == "---":
+        stripped = line.strip()
+        if not stripped or stripped == "---":
             i += 1
             continue
+
+        # Image / SVG diagram block
+        img_match = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", stripped)
+        if img_match:
+            out.append(render_svg_figure(img_match.group(1), img_match.group(2), base_dir))
+            i += 1
+            continue
+
+        # Fenced code block
         if line.startswith("```"):
             lang = line[3:].strip()
             code: list[str] = []
@@ -77,95 +127,471 @@ def render(md: str) -> str:
             while i < len(lines) and not lines[i].startswith("```"):
                 code.append(lines[i])
                 i += 1
-            label = "Architecture diagram source" if lang == "mermaid" else (lang or "Code")
+            label = lang.upper() if lang else "CODE"
             out.append(
-                f'<div class="diagram"><b>{escape(label)}</b>'
-                f'<pre>{escape(chr(10).join(code))}</pre></div>'
+                '<div class="code-block">'
+                f'<div class="code-lang">{escape(label)}</div>'
+                f'<pre><code>{escape(chr(10).join(code))}</code></pre>'
+                "</div>"
             )
             i += 1
             continue
-        if line.startswith("|") and i + 1 < len(lines) and re.match(r"\s*\|?\s*:?-{2,}", lines[i + 1]):
-            rows = [line]
+
+        # Markdown table
+        if (
+            line.startswith("|")
+            and i + 1 < len(lines)
+            and re.match(r"^\s*\|?\s*:?-{2,}", lines[i + 1])
+        ):
+            header_cells = split_table_row(line)
             i += 2
+            body_rows: list[list[str]] = []
             while i < len(lines) and lines[i].startswith("|"):
-                rows.append(lines[i])
+                body_rows.append(split_table_row(lines[i]))
                 i += 1
+            if not out and header_cells and header_cells[0] == "Document Control":
+                continue
             out.append(
-                '<table><thead><tr>'
-                + "".join("<th>" + inline(c.strip()) + "</th>" for c in rows[0].strip("|").split("|"))
+                "<table><thead><tr>"
+                + "".join(f"<th>{inline(cell)}</th>" for cell in header_cells)
                 + "</tr></thead><tbody>"
             )
-            for row in rows[1:]:
-                out.append("<tr>" + "".join("<td>" + inline(c.strip()) + "</td>" for c in row.strip("|").split("|")) + "</tr>")
+            for cells in body_rows:
+                padded = cells + [""] * max(0, len(header_cells) - len(cells))
+                out.append(
+                    "<tr>"
+                    + "".join(f"<td>{inline(cell)}</td>" for cell in padded[: len(header_cells)])
+                    + "</tr>"
+                )
             out.append("</tbody></table>")
             continue
-        heading = re.match(r"^(#{1,6})\s+(.*)$", line)
+
+        # Headings
+        heading = re.match(r"^(#{1,4})\s+(.*)$", line)
         if heading:
             level = len(heading.group(1))
-            title = heading.group(2)
-            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+            title = heading.group(2).strip()
+            if level == 1 and not first_h1_skipped:
+                first_h1_skipped = True
+                i += 1
+                continue
+            base_slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "section"
+            count = slug_counts.get(base_slug, 0) + 1
+            slug_counts[base_slug] = count
+            slug = base_slug if count == 1 else f"{base_slug}-{count}"
+            if level in {2, 3}:
+                toc_entries.append((level, title, slug))
             out.append(f'<h{level} id="{escape(slug)}">{inline(title)}</h{level}>')
             i += 1
             continue
+
+        # Multi-line blockquote / callout
         if line.startswith("> "):
-            out.append("<blockquote>" + inline(line[2:]) + "</blockquote>")
-            i += 1
+            quote_lines: list[str] = []
+            while i < len(lines) and lines[i].startswith("> "):
+                quote_lines.append(lines[i][2:].strip())
+                i += 1
+            out.append(f"<blockquote>{inline(' '.join(quote_lines))}</blockquote>")
             continue
+
+        # Unordered list
         if re.match(r"^\s*[-*] ", line):
             items: list[str] = []
             while i < len(lines) and re.match(r"^\s*[-*] ", lines[i]):
-                items.append("<li>" + inline(re.sub(r"^\s*[-*] ", "", lines[i])) + "</li>")
+                item_text = re.sub(r"^\s*[-*] ", "", lines[i]).strip()
                 i += 1
+                while (
+                    i < len(lines)
+                    and lines[i].strip()
+                    and not re.match(r"^\s*([-*] |\d+\. |#|\||```|> )", lines[i])
+                    and lines[i].startswith("  ")
+                ):
+                    item_text += " " + lines[i].strip()
+                    i += 1
+                items.append(f"<li>{inline(item_text)}</li>")
             out.append("<ul>" + "".join(items) + "</ul>")
             continue
+
+        # Ordered list
         if re.match(r"^\s*\d+\. ", line):
             items = []
             while i < len(lines) and re.match(r"^\s*\d+\. ", lines[i]):
-                items.append("<li>" + inline(re.sub(r"^\s*\d+\. ", "", lines[i])) + "</li>")
+                item_text = re.sub(r"^\s*\d+\. ", "", lines[i]).strip()
                 i += 1
+                while (
+                    i < len(lines)
+                    and lines[i].strip()
+                    and not re.match(r"^\s*([-*] |\d+\. |#|\||```|> )", lines[i])
+                    and lines[i].startswith("  ")
+                ):
+                    item_text += " " + lines[i].strip()
+                    i += 1
+                items.append(f"<li>{inline(item_text)}</li>")
             out.append("<ol>" + "".join(items) + "</ol>")
             continue
-        paragraph = [line.strip()]
+
+        # Paragraph
+        paragraph = [stripped]
         i += 1
-        while i < len(lines) and lines[i].strip() and not lines[i].startswith(("#", "|", "```", "> ")) and not re.match(r"^\s*(?:[-*] |\d+\. )", lines[i]):
+        while (
+            i < len(lines)
+            and lines[i].strip()
+            and lines[i].strip() != "---"
+            and not lines[i].startswith(("#", "|", "```", "> ", "!["))
+            and not re.match(r"^\s*(?:[-*] |\d+\. )", lines[i])
+        ):
             paragraph.append(lines[i].strip())
             i += 1
-        out.append("<p>" + inline(" ".join(paragraph)) + "</p>")
-    return "\n".join(out)
+        out.append(f"<p>{inline(' '.join(paragraph))}</p>")
+
+    return "\n".join(out), toc_entries
 
 
-def title_for(path: Path) -> str:
-    return path.stem.replace("_", " ").replace("-", " ")
+def build_html(doc_id: str, title: str, source_file: str) -> str:
+    path = (CONSOLIDATED_DIR / source_file).resolve()
+    if not path.is_relative_to(ROOT.resolve()) or not path.is_file():
+        raise FileNotFoundError(f"Consolidated markdown source missing: {path}")
 
+    source = path.read_text(encoding="utf-8")
+    content_html, toc_entries = render_markdown(source, path.parent)
 
-def make_html(output_name: str, sources: tuple[str, ...]) -> str:
-    sections: list[tuple[str, str]] = []
-    for source_name in sources:
-        path = (ROOT / "docs" / source_name).resolve()
-        if not path.is_relative_to(ROOT.resolve()) or not path.is_file():
-            raise FileNotFoundError(f"Documentation source missing or outside repository: {source_name}")
-        source = path.read_text(encoding="utf-8")
-        if source_name.endswith("PROJECT_PROGRESS.md"):
-            source = re.sub(r"^# .*$", "# Project Progress and Milestones", source, count=1, flags=re.MULTILINE)
-        if source_name.endswith("DEVELOPMENT_LOG.md"):
-            source = re.sub(r"^# .*$", "# Development Log", source, count=1, flags=re.MULTILINE)
-        sections.append((title_for(path), render(source)))
-    cover_title = output_name.replace("ForgeSight_", "").replace("_", " ")
-    toc = "<h1>Contents</h1><ol class=\"toc\">" + "".join(
-        f'<li><a href="#doc-{index}">{escape(title)}</a></li>' for index, (title, _) in enumerate(sections)
-    ) + "</ol>"
-    body = [f'<header class="cover"><div class="brand">FORGESIGHT AI</div><h1>{escape(cover_title)}</h1><p>Engineering deliverable · Evidence-based project baseline</p></header>', toc]
-    body.extend(f'<section class="source-section" id="doc-{index}">{content}</section>' for index, (_, content) in enumerate(sections))
-    return f'''<!doctype html><html><head><meta charset="utf-8"><title>{escape(cover_title)}</title>
+    toc_rows = []
+    for level, heading_title, slug in toc_entries:
+        cls = "toc-h2" if level == 2 else "toc-h3"
+        toc_rows.append(
+            f'<li class="{cls}"><a href="#{escape(slug)}">{inline(heading_title)}</a></li>'
+        )
+    toc_html = (
+        '<section class="toc-page">'
+        "<h2>Table of Contents</h2>"
+        '<ul class="toc-list">' + "".join(toc_rows) + "</ul>"
+        "</section>"
+    )
+
+    cover_html = f"""
+    <header class="cover">
+      <div class="cover-top">
+        <span class="brand">FORGESIGHT AI</span>
+        <span class="doc-id">{escape(doc_id)}</span>
+      </div>
+      <div class="cover-main">
+        <p class="cover-kicker">CONTROLLED ENGINEERING DOCUMENTATION</p>
+        <h1>{escape(title)}</h1>
+        <p class="cover-sub">Industrial Visual &amp; Process Quality Intelligence Platform — Consolidated Local-Development Baseline</p>
+      </div>
+      <table class="cover-meta">
+        <tbody>
+          <tr><th>Document ID</th><td>{escape(doc_id)}</td><th>Version</th><td>1.0 (Consolidated Baseline)</td></tr>
+          <tr><th>Status</th><td>Audited &amp; Consolidated — Pending Approval</td><th>Date</th><td>2026-12-11</td></tr>
+          <tr><th>Scope Policy</th><td colspan="3">Local Development Only — Cloud &amp; Production Deployment Explicitly Out of Scope</td></tr>
+        </tbody>
+      </table>
+    </header>
+    """
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{escape(doc_id)} — {escape(title)}</title>
 <style>
-@page {{ size:A4; margin:18mm 17mm 20mm; @bottom-left {{ content:"ForgeSight AI · Controlled project documentation"; color:#60727a; font:8pt Arial; }} @bottom-right {{ content:"Page " counter(page); color:#60727a; font:8pt Arial; }} }}
-*{{box-sizing:border-box}} body{{font:9.5pt/1.48 Arial,sans-serif;color:#263740}} .cover{{height:235mm;display:flex;flex-direction:column;justify-content:center;break-after:page;border-top:7pt solid #287a70;padding:18mm}} .brand{{font-size:11pt;letter-spacing:2pt;font-weight:bold;color:#287a70}} .cover h1{{font-size:32pt;color:#12394a;border:0;margin:28pt 0 10pt}} .cover p{{font-size:12pt;color:#536b72}} h1{{font-size:23pt;color:#12394a;border-bottom:2pt solid #3c9182;padding-bottom:8pt;margin:0 0 15pt}} h2{{font-size:16pt;color:#1c5c67;margin:20pt 0 7pt;break-after:avoid}} h3{{font-size:12pt;color:#287a70;margin:14pt 0 5pt;break-after:avoid}} h4{{font-size:10pt;break-after:avoid}} p{{margin:5pt 0 8pt;orphans:3;widows:3}} ul,ol{{padding-left:19pt;margin:4pt 0 9pt}} li{{margin:2pt 0}} table{{border-collapse:collapse;width:100%;margin:9pt 0 13pt;font-size:7.6pt;line-height:1.3;table-layout:auto}} thead{{display:table-header-group}} tr{{break-inside:avoid}} th{{background:#12394a;color:#fff;text-align:left}} th,td{{border:.5pt solid #b8c7cd;padding:4.5pt;vertical-align:top;overflow-wrap:anywhere}} tr:nth-child(even) td{{background:#f1f6f6}} code{{font:8.5pt Consolas,monospace;background:#f2f5f5;padding:1pt 2pt}} .diagram{{border:1pt solid #c8d8d7;border-left:4pt solid #287a70;background:#f4f8f7;padding:8pt;margin:10pt 0;break-inside:avoid}} .diagram b{{font-size:8pt;color:#287a70;text-transform:uppercase;letter-spacing:.5pt}} pre{{font:7.2pt/1.35 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}} blockquote{{border-left:2pt solid #91adae;padding-left:10pt;color:#52646a}} a{{color:#176b87;text-decoration:none}} .toc{{font-size:11pt;line-height:1.9}} .source-section{{break-before:page}} .source-section h1:first-child{{margin-top:0}} .source-section table{{break-inside:auto}} .source-section tr{{break-inside:avoid}}
-</style></head><body>{''.join(body)}</body></html>'''
+  @page {{
+    size: A4;
+    margin: 20mm 17mm 21mm;
+    @top-left {{
+      content: "ForgeSight AI · {escape(doc_id)}";
+      color: #5c7076;
+      font: 8pt 'Segoe UI', Arial, sans-serif;
+    }}
+    @top-right {{
+      content: "Local Development Baseline";
+      color: #5c7076;
+      font: 8pt 'Segoe UI', Arial, sans-serif;
+    }}
+    @bottom-left {{
+      content: "Confidential · Evidence-Based Engineering Documentation";
+      color: #5c7076;
+      font: 8pt 'Segoe UI', Arial, sans-serif;
+    }}
+    @bottom-right {{
+      content: "Page " counter(page) " of " counter(pages);
+      color: #5c7076;
+      font: 8pt 'Segoe UI', Arial, sans-serif;
+    }}
+  }}
+  @page :first {{
+    @top-left {{ content: none; }}
+    @top-right {{ content: none; }}
+    @bottom-left {{ content: none; }}
+    @bottom-right {{ content: none; }}
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    font: 10.6pt/1.52 'Segoe UI', Arial, sans-serif;
+    color: #1f3036;
+    text-align: left;
+  }}
+  .cover {{
+    min-height: 245mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 16mm 14mm;
+    border-top: 8pt solid #1c5c67;
+    background: linear-gradient(180deg, #f7fbfa 0%, #ffffff 42%);
+    break-after: page;
+  }}
+  .cover-top {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }}
+  .brand {{
+    font-size: 12pt;
+    letter-spacing: 2.2pt;
+    font-weight: 700;
+    color: #287a70;
+  }}
+  .doc-id {{
+    font: 700 10pt Consolas, monospace;
+    color: #12394a;
+    background: #e5f1ee;
+    padding: 4pt 9pt;
+    border-radius: 4pt;
+  }}
+  .cover-main {{
+    margin: 24mm 0;
+  }}
+  .cover-kicker {{
+    font-size: 9pt;
+    letter-spacing: 1.5pt;
+    font-weight: 700;
+    color: #287a70;
+    margin: 0 0 10pt;
+  }}
+  .cover h1 {{
+    font-size: 26pt;
+    line-height: 1.18;
+    color: #102b35;
+    margin: 0 0 12pt;
+    border: 0;
+    padding: 0;
+  }}
+  .cover-sub {{
+    font-size: 11.5pt;
+    line-height: 1.5;
+    color: #4b6168;
+    margin: 0;
+  }}
+  .cover-meta {{
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9pt;
+  }}
+  .cover-meta th, .cover-meta td {{
+    border: 0.6pt solid #c4d4d7;
+    padding: 6pt 8pt;
+    text-align: left;
+  }}
+  .cover-meta th {{
+    background: #102b35;
+    color: #ffffff;
+    width: 18%;
+  }}
+  .cover-meta td {{
+    background: #ffffff;
+    color: #1f3036;
+  }}
+  .toc-page {{
+    break-after: page;
+  }}
+  .toc-page h2 {{
+    margin-top: 0;
+    font-size: 16pt;
+    border-bottom: 1.8pt solid #287a70;
+    padding-bottom: 6pt;
+  }}
+  .toc-list {{
+    list-style: none;
+    padding: 0;
+    margin: 12pt 0 0;
+  }}
+  .toc-list li {{
+    margin: 4pt 0;
+    line-height: 1.45;
+  }}
+  .toc-h2 {{
+    font-weight: 700;
+    font-size: 10.5pt;
+    margin-top: 7pt !important;
+  }}
+  .toc-h3 {{
+    padding-left: 14pt;
+    font-size: 9.8pt;
+    color: #455b61;
+  }}
+  .toc-list a {{
+    color: #12394a;
+    text-decoration: none;
+  }}
+  .doc-body h2 {{
+    font-size: 14.5pt;
+    color: #102b35;
+    border-bottom: 1.5pt solid #3c9182;
+    padding-bottom: 4pt;
+    margin: 20pt 0 9pt;
+    break-after: avoid;
+  }}
+  .doc-body h3 {{
+    font-size: 11.8pt;
+    color: #1c5c67;
+    margin: 15pt 0 6pt;
+    break-after: avoid;
+  }}
+  .doc-body h4 {{
+    font-size: 10.8pt;
+    color: #287a70;
+    margin: 11pt 0 4pt;
+    break-after: avoid;
+  }}
+  p {{
+    margin: 5pt 0 8pt;
+    orphans: 3;
+    widows: 3;
+  }}
+  ul, ol {{
+    padding-left: 18pt;
+    margin: 4pt 0 9pt;
+  }}
+  li {{
+    margin: 3pt 0;
+  }}
+  table {{
+    border-collapse: collapse;
+    width: 100%;
+    margin: 9pt 0 13pt;
+    font-size: 8.6pt;
+    line-height: 1.38;
+    table-layout: auto;
+  }}
+  thead {{
+    display: table-header-group;
+  }}
+  tr {{
+    break-inside: avoid;
+  }}
+  th {{
+    background: #102b35;
+    color: #ffffff;
+    text-align: left;
+    font-weight: 600;
+  }}
+  th, td {{
+    border: 0.5pt solid #bfd0d4;
+    padding: 5pt 6pt;
+    vertical-align: top;
+    overflow-wrap: break-word;
+  }}
+  td code {{
+    overflow-wrap: anywhere;
+  }}
+  tbody tr:nth-child(even) td {{
+    background: #f4f8f8;
+  }}
+  code {{
+    font: 8.8pt Consolas, monospace;
+    background: #eef3f3;
+    padding: 1pt 3pt;
+    border-radius: 2.5pt;
+    color: #12394a;
+  }}
+  .code-block {{
+    border: 0.8pt solid #c8d8d7;
+    border-left: 3.5pt solid #1c5c67;
+    background: #f6f9f9;
+    margin: 9pt 0 12pt;
+    border-radius: 3pt;
+    break-inside: avoid;
+  }}
+  .code-lang {{
+    font: 700 7.5pt 'Segoe UI', Arial, sans-serif;
+    color: #287a70;
+    padding: 4pt 8pt 0;
+    letter-spacing: 0.6pt;
+  }}
+  .code-block pre {{
+    margin: 0;
+    padding: 5pt 8pt 8pt;
+    font: 8.2pt/1.4 Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }}
+  .code-block pre code {{
+    background: transparent;
+    padding: 0;
+  }}
+  .diagram-figure {{
+    margin: 12pt 0 14pt;
+    padding: 8pt;
+    border: 0.8pt solid #c9d9db;
+    border-radius: 4pt;
+    background: #ffffff;
+    text-align: center;
+    break-inside: avoid;
+  }}
+  .diagram-canvas svg {{
+    width: 100%;
+    height: auto;
+    max-height: 185mm;
+    display: block;
+    margin: 0 auto;
+  }}
+  .diagram-figure figcaption {{
+    margin-top: 6pt;
+    font-size: 9pt;
+    font-weight: 600;
+    color: #365057;
+  }}
+  blockquote {{
+    margin: 9pt 0;
+    padding: 7pt 10pt;
+    border-left: 3.5pt solid #287a70;
+    background: #f2f8f6;
+    color: #274247;
+    font-size: 9.8pt;
+    break-inside: avoid;
+  }}
+  a {{
+    color: #176b87;
+    text-decoration: none;
+  }}
+</style>
+</head>
+<body>
+  {cover_html}
+  {toc_html}
+  <main class="doc-body">
+    {content_html}
+  </main>
+</body>
+</html>"""
 
 
 def export_pdf(html_path: Path, pdf_path: Path) -> None:
-    script = """const { chromium } = require('playwright'); (async()=>{ const b=await chromium.launch({headless:true}); try { const p=await b.newPage(); await p.goto('file:///'+process.argv[1].replaceAll('\\\\','/'),{waitUntil:'load'}); await p.pdf({path:process.argv[2],format:'A4',printBackground:true,preferCSSPageSize:true,displayHeaderFooter:false}); } finally { await b.close(); } })().catch(e=>{console.error(e);process.exit(1)});"""
-    subprocess.run(["node", "-e", script, str(html_path), str(pdf_path)], cwd=ROOT / "frontend", check=True)
+    script = (
+        "const { chromium } = require('playwright'); "
+        "(async()=>{ const b=await chromium.launch({headless:true}); try { "
+        "const p=await b.newPage(); "
+        "await p.goto('file:///'+process.argv[1].replaceAll('\\\\','/'),{waitUntil:'load'}); "
+        "await p.pdf({path:process.argv[2],format:'A4',printBackground:true,preferCSSPageSize:true,displayHeaderFooter:false}); "
+        "} finally { await b.close(); } })().catch(e=>{console.error(e);process.exit(1)});"
+    )
+    subprocess.run(
+        ["node", "-e", script, str(html_path), str(pdf_path)],
+        cwd=ROOT / "frontend",
+        check=True,
+    )
 
 
 def main() -> None:
@@ -173,25 +599,28 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="forgesight-docs-") as temp:
         temp_path = Path(temp)
         generated: list[Path] = []
-        for name, sources in DOCUMENTS.items():
+        for name, (source_file, doc_id, title) in DOCUMENTS.items():
             html_path = temp_path / f"{name}.html"
             staged_pdf = temp_path / f"{name}.pdf"
-            html_path.write_text(make_html(name, sources), encoding="utf-8")
+            html_path.write_text(build_html(doc_id, title, source_file), encoding="utf-8")
             export_pdf(html_path, staged_pdf)
             content = staged_pdf.read_bytes()
-            if not content.startswith(b"%PDF-") or len(content) < 1500:
+            if not content.startswith(b"%PDF-") or len(content) < 5000:
                 raise RuntimeError(f"PDF validation failed for {name}")
             generated.append(staged_pdf)
         for staged in generated:
             (OUT / staged.name).write_bytes(staged.read_bytes())
+
     keep = {f"{name}.pdf" for name in DOCUMENTS}
     for old in OUT.iterdir():
         if old.is_file() and old.suffix.lower() in {".pdf", ".html"} and old.name not in keep:
             old.unlink()
+
     actual = {item.name for item in OUT.glob("*.pdf")}
     if actual != keep:
-        raise RuntimeError(f"Expected exactly seven consolidated PDFs, got: {sorted(actual)}")
-    print("Generated and validated seven consolidated PDFs:")
+        raise RuntimeError(f"Expected eight consolidated PDFs, got: {sorted(actual)}")
+
+    print("Generated and validated eight consolidated PDFs:")
     for name in sorted(keep):
         path = OUT / name
         print(f"  {path.relative_to(ROOT)} ({path.stat().st_size:,} bytes)")

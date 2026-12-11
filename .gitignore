@@ -29,6 +29,8 @@ frontend/blob-report/
 
 # Local data and generated artifacts
 storage/
+storage-demo/
+storage-test/
 data/
 *.db
 *.sqlite3

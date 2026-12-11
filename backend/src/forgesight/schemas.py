@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 RFC3339_TIMESTAMP = re.compile(
     r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
@@ -13,10 +13,57 @@ RFC3339_TIMESTAMP = re.compile(
 )
 
 
+class TenantCreate(BaseModel):
+    id: str = Field(min_length=2, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{1,99}$")
+    name: str = Field(min_length=2, max_length=200)
+
+
+class TenantRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    status: str
+    created_at: datetime
+
+
+class RoleRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    description: str
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
+    email: str = Field(min_length=5, max_length=255)
+    display_name: str = Field(min_length=2, max_length=200)
+    password: str = Field(min_length=12, max_length=256)
+    roles: list[str] = Field(min_length=1, max_length=8)
+
+
+class UserStatusUpdate(BaseModel):
+    status: Literal["active", "disabled", "locked"]
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class UserRead(BaseModel):
+    id: str
+    tenant_id: str
+    username: str
+    email: str
+    display_name: str
+    status: str
+    roles: list[str]
+    created_at: datetime
+
+
 class AssetCreate(BaseModel):
     external_id: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=200)
     asset_type: Literal["plant", "line", "workstation", "machine"] = "workstation"
+    parent_external_id: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class AssetRead(BaseModel):
@@ -26,6 +73,121 @@ class AssetRead(BaseModel):
     external_id: str
     name: str
     asset_type: str
+    parent_id: str | None = None
+    lifecycle_status: str = "active"
+    created_at: datetime
+
+
+class ProductCreate(BaseModel):
+    product_code: str = Field(min_length=1, max_length=100)
+    variant_code: str = Field(default="default", min_length=1, max_length=100)
+    revision: str = Field(default="1.0", min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=200)
+    effective_from: datetime | None = None
+    effective_to: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "ProductCreate":
+        if (
+            self.effective_from is not None
+            and self.effective_to is not None
+            and self.effective_to <= self.effective_from
+        ):
+            raise ValueError("effective_to must be after effective_from")
+        return self
+
+
+class ProductRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    product_code: str
+    variant_code: str
+    revision: str
+    name: str
+    status: str
+    effective_from: datetime
+    effective_to: datetime | None
+    created_at: datetime
+
+
+class ComponentCreate(BaseModel):
+    component_code: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=200)
+    revision: str = Field(default="1.0", min_length=1, max_length=40)
+    effective_from: datetime | None = None
+    effective_to: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "ComponentCreate":
+        if (
+            self.effective_from is not None
+            and self.effective_to is not None
+            and self.effective_to <= self.effective_from
+        ):
+            raise ValueError("effective_to must be after effective_from")
+        return self
+
+
+class ComponentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    product_id: str
+    component_code: str
+    name: str
+    revision: str
+    status: str
+    effective_from: datetime
+    effective_to: datetime | None
+    created_at: datetime
+
+
+class BatchCreate(BaseModel):
+    asset_external_id: str = Field(min_length=1, max_length=100)
+    product_id: str | None = None
+    batch_code: str = Field(min_length=1, max_length=100)
+    source_system: str = Field(default="manual", min_length=1, max_length=100)
+
+
+class BatchStatusUpdate(BaseModel):
+    status: Literal["open", "completed", "on_hold", "closed"]
+
+
+class BatchRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    asset_id: str
+    product_id: str | None
+    batch_code: str
+    source_system: str
+    status: str
+    started_at: datetime
+    ended_at: datetime | None
+    created_at: datetime
+
+
+class MaintenanceCreate(BaseModel):
+    source_system: str = Field(min_length=1, max_length=100)
+    source_id: str = Field(min_length=1, max_length=200)
+    category: str = Field(min_length=1, max_length=80)
+    summary: str = Field(min_length=3, max_length=1000)
+    occurred_at: datetime
+    ended_at: datetime | None = None
+
+
+class MaintenanceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    asset_id: str
+    source_system: str
+    source_id: str
+    category: str
+    summary: str
+    occurred_at: datetime
+    ended_at: datetime | None
     created_at: datetime
 
 
@@ -150,12 +312,24 @@ class ReviewCreate(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    api_key: str = Field(min_length=32, max_length=256)
+    api_key: str | None = Field(default=None, min_length=32, max_length=256)
+    username: str | None = Field(default=None, min_length=2, max_length=100)
+    password: str | None = Field(default=None, min_length=8, max_length=256)
+
+    @model_validator(mode="after")
+    def require_supported_credentials(self) -> "LoginRequest":
+        has_api_key = self.api_key is not None
+        has_user_pass = self.username is not None and self.password is not None
+        if not has_api_key and not has_user_pass:
+            raise ValueError("Provide either api_key or username and password")
+        return self
 
 
 class PredictionRead(BaseModel):
     status: str
     model_version: str | None = None
+    artifact_sha256: str | None = None
+    dataset_manifest_sha256: str | None = None
     score: float | None = None
     threshold: float | None = None
     evidence: list[dict[str, int | float]] = Field(default_factory=list)
@@ -190,4 +364,363 @@ class ReviewRead(BaseModel):
     disposition: str
     reason: str
     reviewer: str
+    created_at: datetime
+
+
+class DatasetCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    domain_stage: Literal[
+        "stamping", "body_shop", "paint", "assembly", "eol", "process", "benchmark"
+    ] = "benchmark"
+    description: str = Field(default="", max_length=1000)
+
+
+class DatasetRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    domain_stage: str
+    description: str
+    created_by: str
+    created_at: datetime
+
+
+class DatasetVersionCreate(BaseModel):
+    version: str = Field(min_length=1, max_length=80)
+    source_url: str = Field(min_length=1, max_length=500)
+    license_id: str = Field(min_length=1, max_length=200)
+    rights_reference: str = Field(min_length=1, max_length=500)
+    rights_reviewed: bool
+    acquisition_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    manifest_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    manifest_path: str = Field(default="", max_length=500)
+    image_count: int = Field(ge=0)
+    normal_count: int = Field(ge=0)
+    anomaly_count: int = Field(ge=0)
+    split_counts: dict[str, int] = Field(default_factory=dict)
+    status: Literal["draft", "validated", "approved", "retired"] = "validated"
+
+
+class DatasetVersionRead(BaseModel):
+    id: str
+    dataset_id: str
+    version: str
+    source_url: str
+    license_id: str
+    rights_reference: str
+    rights_reviewed: bool
+    acquisition_date: str
+    manifest_sha256: str
+    manifest_path: str
+    image_count: int
+    normal_count: int
+    anomaly_count: int
+    split_counts: dict[str, int]
+    status: str
+    created_by: str
+    created_at: datetime
+
+
+class AIModelCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    task_type: Literal["anomaly", "classification", "detection", "segmentation", "forecast"] = (
+        "anomaly"
+    )
+    asset_external_id: str | None = None
+    product_code: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str = Field(default="", max_length=1000)
+
+
+class AIModelRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    task_type: str
+    asset_id: str | None
+    product_code: str | None
+    description: str
+    created_by: str
+    created_at: datetime
+
+
+class ModelVersionCreate(BaseModel):
+    dataset_version_id: str | None = None
+    version: str = Field(min_length=1, max_length=80)
+    artifact_path: str = Field(min_length=1, max_length=500)
+    artifact_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    preprocessing_version: str = Field(default="grayscale-64x64-v1", min_length=1, max_length=100)
+    threshold: float = Field(default=0.35, ge=0.0, le=1.0)
+    metrics: dict[str, object] = Field(default_factory=dict)
+    intended_use: str = Field(min_length=3, max_length=500)
+    limitations: str = Field(min_length=3, max_length=1000)
+
+
+class ModelVersionTransition(BaseModel):
+    target_status: Literal["evaluated", "approved", "deployed", "retired", "rejected"]
+    approval_id: str | None = None
+
+
+class ModelVersionRead(BaseModel):
+    id: str
+    ai_model_id: str
+    dataset_version_id: str | None
+    version: str
+    artifact_path: str
+    artifact_sha256: str
+    preprocessing_version: str
+    threshold: float
+    metrics: dict[str, object]
+    intended_use: str
+    limitations: str
+    status: str
+    created_by: str
+    created_at: datetime
+
+
+class ApprovalCreate(BaseModel):
+    target_type: Literal[
+        "model_version", "workflow_execution", "disposition_override", "adaptive_plan"
+    ]
+    target_id: str = Field(min_length=1, max_length=100)
+    artifact_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    scope_summary: str = Field(min_length=3, max_length=300)
+    reason: str = Field(min_length=5, max_length=1000)
+    expires_at: datetime | None = None
+
+
+class ApprovalDecide(BaseModel):
+    decision: Literal["approved", "rejected", "invalidated"]
+    artifact_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    decision_reason: str = Field(min_length=5, max_length=1000)
+
+
+class ApprovalRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    target_type: str
+    target_id: str
+    artifact_sha256: str
+    scope_summary: str
+    reason: str
+    requested_by: str
+    approver_actor: str | None
+    decision: str
+    decision_reason: str | None
+    expires_at: datetime | None
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class WorkflowCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=150)
+    entity_type: Literal["inspection", "investigation", "model_release", "adaptive_plan"]
+    escalation_minutes: int = Field(default=120, ge=5, le=43_200)
+
+
+class WorkflowRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    entity_type: str
+    escalation_minutes: int
+    is_active: bool
+    created_at: datetime
+
+
+class WorkflowExecutionCreate(BaseModel):
+    workflow_id: str | None = None
+    target_type: str = Field(min_length=2, max_length=60)
+    target_id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=3, max_length=250)
+    priority: Literal["low", "medium", "high", "critical"] = "medium"
+    assignee_username: str | None = None
+    due_at: datetime | None = None
+
+
+class WorkflowExecutionTransition(BaseModel):
+    target_status: Literal[
+        "assigned", "investigating", "pending_approval", "escalated", "closed", "rejected"
+    ]
+    assignee_username: str | None = None
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class WorkflowExecutionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    workflow_id: str | None
+    target_type: str
+    target_id: str
+    title: str
+    status: str
+    priority: str
+    assignee_user_id: str | None
+    due_at: datetime | None
+    created_by: str
+    created_at: datetime
+    closed_at: datetime | None
+
+
+class NotificationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    recipient_user_id: str | None
+    channel: str
+    event_type: str
+    target_id: str
+    message: str
+    delivery_status: str
+    retry_count: int
+    created_at: datetime
+    acknowledged_at: datetime | None
+
+
+class InspectionReportRead(BaseModel):
+    tenant_id: str
+    from_date: datetime | None
+    to_date: datetime | None
+    total_inspections: int
+    by_status: dict[str, int]
+    total_reviews: int
+    reviews_by_disposition: dict[str, int]
+    unresolved_inspections: int
+    open_investigations: int
+
+
+class ProcessFingerprintCreate(BaseModel):
+    asset_external_id: str = Field(min_length=1, max_length=100)
+    product_code: str = Field(min_length=1, max_length=100)
+    version: str = Field(min_length=1, max_length=60)
+
+
+class ProcessFingerprintRead(BaseModel):
+    id: str
+    asset_id: str
+    asset_external_id: str
+    product_code: str
+    version: str
+    envelope: dict[str, object]
+    artifact_sha256: str
+    sample_count: int
+    status: str
+    created_by: str
+    created_at: datetime
+
+
+class QualityForecastCreate(BaseModel):
+    asset_external_id: str = Field(min_length=1, max_length=100)
+    product_code: str = Field(min_length=1, max_length=100)
+    horizon_inspections: int = Field(default=20, ge=5, le=200)
+
+
+class QualityForecastRead(BaseModel):
+    id: str
+    asset_id: str
+    asset_external_id: str
+    product_code: str
+    horizon_inspections: int
+    sample_count: int
+    status: str
+    slope_per_inspection: float | None
+    projected_score: float | None
+    uncertainty_lower: float | None
+    uncertainty_upper: float | None
+    risk_band: str
+    summary: dict[str, object]
+    epistemic_notice: str
+    created_by: str
+    created_at: datetime
+
+
+class InvestigationPacketCreate(BaseModel):
+    inspection_id: str = Field(min_length=1, max_length=36)
+
+
+class InvestigationPacketRead(BaseModel):
+    id: str
+    inspection_id: str
+    summary: dict[str, object]
+    candidate_factors: list[dict[str, object]]
+    epistemic_notice: str
+    created_by: str
+    created_at: datetime
+
+
+class AdaptivePlanCreate(BaseModel):
+    asset_external_id: str = Field(min_length=1, max_length=100)
+    product_code: str = Field(min_length=1, max_length=100)
+    mandatory_floor: float = Field(default=0.2, ge=0.1, le=1.0)
+
+
+class AdaptivePlanApprove(BaseModel):
+    decision: Literal["approved", "rejected"]
+    rationale: str = Field(min_length=5, max_length=1000)
+
+
+class AdaptivePlanRead(BaseModel):
+    id: str
+    asset_id: str
+    asset_external_id: str
+    product_code: str
+    mandatory_floor: float
+    recommended_rate: float
+    rationale: str
+    evidence: dict[str, object]
+    status: str
+    proposed_by: str
+    approved_by: str | None
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class QualityMemoryCreate(BaseModel):
+    inspection_id: str = Field(min_length=1, max_length=36)
+    review_id: str = Field(min_length=1, max_length=36)
+    defect_category: str = Field(min_length=2, max_length=100)
+    notes: str = Field(default="", max_length=1000)
+
+
+class QualityMemoryAdjudicate(BaseModel):
+    adjudication_status: Literal["adjudicated", "promoted", "rejected"]
+    promoted_dataset_version_id: str | None = None
+    notes: str = Field(min_length=3, max_length=1000)
+
+
+class QualityMemoryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    inspection_id: str
+    review_id: str
+    defect_category: str
+    adjudication_status: str
+    adjudicated_by: str | None
+    promoted_dataset_version_id: str | None
+    notes: str
+    created_at: datetime
+
+
+class SimulationRunCreate(BaseModel):
+    asset_external_id: str = Field(min_length=1, max_length=100)
+    product_code: str = Field(min_length=1, max_length=100)
+    scenario_name: str = Field(min_length=3, max_length=200)
+    proposed_parameters: dict[str, float] = Field(min_length=1)
+
+
+class SimulationRunRead(BaseModel):
+    id: str
+    asset_id: str
+    asset_external_id: str
+    product_code: str
+    scenario_name: str
+    inputs: dict[str, object]
+    outputs: dict[str, object]
+    uncertainty_notice: str
+    created_by: str
     created_at: datetime

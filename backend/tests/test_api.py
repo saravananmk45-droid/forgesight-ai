@@ -42,6 +42,7 @@ def logout_session_in_process(
         database_url=database_url,
         storage_path=Path(storage_path),
         model_path=Path(model_path),
+        auto_create_schema=True,
         allowed_origins="http://testserver",
     )
     with TestClient(create_app(settings)) as process_client:
@@ -60,6 +61,7 @@ def client(tmp_path: Path):
         database_url=f"sqlite:///{(tmp_path / 'test.sqlite3').as_posix()}",
         storage_path=tmp_path / "storage",
         model_path=tmp_path / "models" / "current.npz",
+        auto_create_schema=True,
         allowed_origins="http://testserver",
     )
     app = create_app(settings)
@@ -402,6 +404,7 @@ def test_signed_session_is_bound_to_its_configured_tenant(
         database_url=f"sqlite:///{(tmp_path / 'other-tenant.sqlite3').as_posix()}",
         storage_path=tmp_path / "other-tenant-storage",
         model_path=tmp_path / "other-tenant-models" / "current.npz",
+        auto_create_schema=True,
         allowed_origins="http://testserver",
     )
     with TestClient(create_app(other_settings)) as other_client:
@@ -559,6 +562,7 @@ def test_end_to_end_inference_is_scoped_and_remains_advisory(tmp_path: Path) -> 
         database_url=f"sqlite:///{(tmp_path / 'e2e.sqlite3').as_posix()}",
         storage_path=tmp_path / "media",
         model_path=model_path,
+        auto_create_schema=True,
     )
     with TestClient(create_app(settings)) as test_client:
         login(test_client)
@@ -701,14 +705,40 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
         "/api/v1/auth/login": {"post": {"200", "401", "422", "503"}},
         "/api/v1/auth/logout": {"post": {"200", "401", "403"}},
         "/api/v1/auth/session": {"get": {"200"}},
+        "/api/v1/roles": {"get": {"200"}},
+        "/api/v1/users": {"get": {"200"}, "post": {"201", "409", "422"}},
+        "/api/v1/users/{user_id}/status": {"post": {"200", "404", "422"}},
+        "/api/v1/tenants": {"get": {"200"}, "post": {"201", "409", "422"}},
         "/api/v1/model": {"get": {"200"}},
         "/api/v1/assets": {
             "get": {"200"},
             "post": {"201", "409", "422"},
         },
+        "/api/v1/assets/{external_id}": {
+            "delete": {"200", "404", "409"},
+        },
+        "/api/v1/assets/{asset_external_id}/maintenance-records": {
+            "get": {"200", "404"},
+            "post": {"201", "404", "409", "422"},
+        },
         "/api/v1/assets/{asset_external_id}/measurements": {
             "get": {"200", "404", "422"},
             "post": {"200", "201", "404", "409", "422", "503"},
+        },
+        "/api/v1/products": {
+            "get": {"200"},
+            "post": {"201", "409", "422"},
+        },
+        "/api/v1/products/{product_id}/components": {
+            "get": {"200", "404"},
+            "post": {"201", "404", "409", "422"},
+        },
+        "/api/v1/batches": {
+            "get": {"200"},
+            "post": {"201", "404", "409", "422"},
+        },
+        "/api/v1/batches/{batch_id}/status": {
+            "post": {"200", "404", "409", "422"},
         },
         "/api/v1/inspections/{inspection_id}/measurement-associations": {
             "get": {"200", "404", "422"},
@@ -724,8 +754,49 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
         "/api/v1/inspections/summary": {"get": {"200"}},
         "/api/v1/inspections/{inspection_id}": {"get": {"200", "404", "422"}},
         "/api/v1/inspections/{inspection_id}/image": {"get": {"200", "404", "422"}},
-        "/api/v1/inspections/{inspection_id}/reviews": {"post": {"201", "404", "422"}},
+        "/api/v1/inspections/{inspection_id}/reviews": {
+            "get": {"200", "404"},
+            "post": {"201", "404", "422"},
+        },
+        "/api/v1/datasets": {"get": {"200"}, "post": {"201", "409", "422"}},
+        "/api/v1/datasets/{dataset_id}/versions": {
+            "get": {"200", "404"},
+            "post": {"201", "404", "409", "422"},
+        },
+        "/api/v1/models": {"get": {"200"}, "post": {"201", "404", "409", "422"}},
+        "/api/v1/models/{model_id}/versions": {
+            "get": {"200", "404"},
+            "post": {"201", "404", "409", "422"},
+        },
+        "/api/v1/models/{model_id}/versions/{version_id}/transition": {
+            "post": {"200", "404", "409", "422"},
+        },
+        "/api/v1/approvals": {"get": {"200"}, "post": {"201", "422"}},
+        "/api/v1/approvals/{approval_id}/decide": {"post": {"200", "404", "409", "422"}},
+        "/api/v1/workflows": {"get": {"200"}, "post": {"201", "409", "422"}},
+        "/api/v1/workflow-executions": {"get": {"200"}, "post": {"201", "404", "422"}},
+        "/api/v1/workflow-executions/{execution_id}/transition": {
+            "post": {"200", "404", "409", "422"},
+        },
+        "/api/v1/notifications": {"get": {"200"}},
+        "/api/v1/notifications/{notification_id}/acknowledge": {"post": {"200", "404"}},
         "/api/v1/audit-events": {"get": {"200", "422"}},
+        "/api/v1/reports/inspections": {"get": {"200", "422"}},
+        "/api/v1/intelligence/fingerprints": {"get": {"200"}, "post": {"201", "404", "409", "422"}},
+        "/api/v1/intelligence/fingerprints/{fingerprint_id}/approve": {
+            "post": {"200", "404", "409"},
+        },
+        "/api/v1/intelligence/forecasts": {"get": {"200"}, "post": {"201", "404", "422"}},
+        "/api/v1/intelligence/investigations": {"get": {"200"}, "post": {"201", "404", "422"}},
+        "/api/v1/intelligence/adaptive-plans": {"get": {"200"}, "post": {"201", "404", "422"}},
+        "/api/v1/intelligence/adaptive-plans/{plan_id}/approve": {
+            "post": {"200", "404", "409", "422"},
+        },
+        "/api/v1/intelligence/quality-memory": {"get": {"200"}, "post": {"201", "404", "422"}},
+        "/api/v1/intelligence/quality-memory/{entry_id}/adjudicate": {
+            "post": {"200", "404", "422"},
+        },
+        "/api/v1/intelligence/simulations": {"get": {"200"}, "post": {"201", "404", "422"}},
     }
     api_paths = {path: item for path, item in paths.items() if path.startswith("/api/v1/")}
     assert set(api_paths) == set(expected)

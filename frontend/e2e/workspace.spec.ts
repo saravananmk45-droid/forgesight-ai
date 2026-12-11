@@ -239,3 +239,35 @@ test('keeps the sign-in and workspace usable at a narrow mobile viewport', async
   await expectAccessible(page)
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390)
 })
+
+test('navigates Stage 3 governance, workflows, reports, and user admin views with axe compliance', async ({ page }) => {
+  const runId = Date.now()
+  await page.goto('/')
+  await page.getByLabel('Workspace API key').fill(apiKey)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { name: 'Quality overview' })).toBeVisible()
+
+  await page.getByRole('button', { name: /AI Governance/ }).click()
+  await expect(page.getByRole('heading', { name: 'AI Governance' })).toBeVisible()
+  await expectAccessible(page)
+
+  await page.getByRole('button', { name: /Intelligence/ }).click()
+  await expect(page.getByRole('heading', { name: 'Platform Intelligence' })).toBeVisible()
+  await expectAccessible(page)
+  await page.getByRole('button', { name: /AI Governance/ }).click()
+  await page.getByPlaceholder('visa-pcb-2026').fill(`ds-e2e-${runId}`)
+  await page.getByRole('button', { name: 'Register dataset' }).click()
+  await expect(page.getByText(`ds-e2e-${runId}`)).toBeVisible()
+
+  await page.getByRole('button', { name: /Workflows/ }).click()
+  await expect(page.getByRole('heading', { name: 'Workflows & Notifications' })).toBeVisible()
+  await expectAccessible(page)
+
+  await page.getByRole('button', { name: /Reports & Audit/ }).click()
+  await expect(page.getByRole('heading', { name: 'Reports & Audit Trail' })).toBeVisible()
+  await expectAccessible(page)
+
+  await page.getByRole('button', { name: /Administration/ }).click()
+  await expect(page.getByRole('heading', { name: 'Administration' })).toBeVisible()
+  await expectAccessible(page)
+})

@@ -26,6 +26,7 @@ def client(tmp_path: Path):
         database_url=f"sqlite:///{(tmp_path / 'test.sqlite3').as_posix()}",
         storage_path=tmp_path / "storage",
         model_path=tmp_path / "models" / "current.npz",
+        auto_create_schema=True,
         allowed_origins="http://testserver",
     )
     app = create_app(settings)

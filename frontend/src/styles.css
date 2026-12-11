@@ -83,3 +83,17 @@ small,.record-cell small,.cell-sub,.data-table th,.date-cell,.status-badge.muted
 .detail-value span{color:#58676a}
 .measurement-table td small{color:#526064}
 :focus-visible{outline:3px solid #005fcc;outline-offset:2px;box-shadow:0 0 0 4px #fff}
+
+.sidebar{overflow-y:auto}
+.auth-mode-tabs,.subnav-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 14px}
+.tab-pill{border:1px solid #d7e3df;background:#f4f8f7;color:#41565a;border-radius:7px;padding:7px 11px;font-size:10px;font-weight:600}
+.tab-pill.active{background:#1d6e62;color:#ffffff;border-color:#1d6e62}
+.inline-subform{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.inline-subform input,.inline-subform select{height:33px;padding:0 9px;border:1px solid #dbe5e3;border-radius:6px;font-size:10px;color:#2b3e42;background:#fff}
+.inline-actions,.approval-controls{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px;align-items:center}
+.approval-controls input{flex:1;min-width:160px;height:31px;padding:0 8px;border:1px solid #dbe5e3;border-radius:6px;font-size:9px;color:#2b3e42;background:#fff}
+.workflow-columns{display:grid;gap:15px}
+.asset-row.selectable{cursor:pointer}
+.asset-row.selectable:hover,.asset-row.selected-row{background:#f4faf8}
+.review-actions-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:760px){.review-actions-4{grid-template-columns:1fr 1fr}.sidebar{overflow-y:auto}}

@@ -1,4 +1,60 @@
-# ForgeSight AI â€” Development Log
+# ForgeSight AI — Development Log
+## 2026-12-11 - Stages 6–8 (100%): Full Local Integration, QA Audits & 8-PDF Documentation Sync
+
+- **Stages:** Stage 6 (`85% → 90%`), Stage 7 (`90% → 95%`), and Stage 8 (`95% → 100%`).
+- **Work completed:** Built `backend/tests/test_stage6_integration.py` verifying full end-to-end cross-layer workflows (hierarchy -> products/batches -> telemetry -> calibrated `patch-stat-cpu-v2` SoD deployment -> 6 live inspections under API latency SLA -> all 6 Stage 5 intelligence engines -> review & reconciled quality report) and isolated `scripts/seed_demo.py` SQLite seeding. Synchronized Traceability Matrix (`FS-RPT-09`), Audit Report (`FS-RPT-10`), QA Reports (`FS-RPT-12`), Overall Progress (`FS-RPT-13`), master tracker `PROJECT_PROGRESS.md`, consolidated docs `01_*`–`08_*`, and regenerated all 8 PDFs in `docs/pdf/`.
+- **Tests and validation:** `pytest backend/tests -q` (**91 passed in 71s**), `ruff check` (**0 errors**), `mypy --strict` (**24 source files, 0 issues**), `pip check` (**clean**), `pip_audit` (**0 vulnerabilities**), `npm audit --omit=dev` (**0 vulnerabilities**), `tsc -b && vite build` (**clean**), `npm.cmd test` (**4 Vitest passed**), `npm.cmd run test:e2e -- --workers=1` (**5 Playwright + axe-core WCAG 2.1 A/AA tests passed in 33.2s**), `scripts/seed_demo.py --reset` (**passed**), Neon PostgreSQL at `b4e8f2c1a9d3 (head)`, and `scripts/render_docs.py` (**all 8 PDFs regenerated**).
+- **Transparent scope boundaries:** Cloud/container deployment remains strictly out of scope; external third-party dataset archive benchmark (`AI-001` VisA) and physical OT hardware polling (`FR-007`) remain external site dependencies documented openly.
+- **Final status:** **100% Verified Local Completion**.
+
+## 2026-12-11 - Stage 5 (85%): Six Differentiating Platform Intelligence Pillars
+
+- **Stage:** Stage 5 — Advanced Platform Intelligence (`70% → 85%`).
+- **Work completed:** Added Stage 5 ORM models (`QualityForecast`, `AdaptiveInspectionPlan`, `SimulationRun`) + Alembic migration `b4e8f2c1a9d3`. Implemented all six intelligence services in `forgesight/intelligence.py` and endpoints in `routers/intelligence.py` enforcing epistemic honesty and operational safety (`AI-003` correlation-only candidate factors, `FR-011` mixed-unit envelope suppression, `FR-012` sparse `<5` forecast suppression, `SAFE-001` mandatory floor `>= max(0.10, floor)` + SoD human approval, `SAFE-002` human-curated Quality Memory without auto-retraining, `FR-015` strict OOD what-if rejection). Added `IntelligenceView.tsx` in React.
+- **Tests and validation:** `pytest backend/tests -q` (**89 passed**), `ruff check` (**0 errors**), `mypy --strict` (**24 files, 0 issues**), `tsc -b && vite build` (**clean**), `npm.cmd test` (**4 Vitest passed**), `npm.cmd run test:e2e -- --workers=1` (**5 Playwright + axe-core passed in 31.2s**), and Neon PostgreSQL migrated cleanly to `b4e8f2c1a9d3 (head)`.
+- **Issues / decisions:** Isolated 3 `mypy --strict` casts cleanly using `typing.cast` in `routers/intelligence.py`.
+- **Next:** Proceed immediately to Stage 6 — Complete Local Integration (`85% → 90%`).
+
+## 2026-12-11 - Stage 4 (70%): Calibrated Patch Anomaly Model, Duplicate Guard & DB Lineage
+
+- **Stage:** Stage 4 — Core AI/ML Development (`60% → 70%`).
+- **Work completed:** Upgraded `ml/dataset.py` with 64-bit `perceptual_dhash`, Hamming distance cross-split near-duplicate rejection, and manifest SHA-256 generation. Added CPU-compatible `patch-stat-cpu-v2` (`train_patch_model`) in `ml/baseline.py` with validation-only normal quantile threshold calibration (`target_fpr`) and split-leakage enforcement. Added `average_precision` (PR-AUC), F1, `evaluate_manifest` (format/resolution slices + zero train-to-test hash overlap check), and `benchmark_cpu_inference` (`p50`/`p95`/`p99` ms + `tracemalloc` MB) in `ml/evaluation.py`. Connected `create_inspection` to deployed DB `ModelVersion` SHA-256 verification and expanded `cli.py` with `train-patch`, `evaluate-manifest`, and `benchmark-inference`.
+- **Tests and validation:** `pytest backend/tests -q` (**88 passed**), `ruff check` (**0 errors**), `mypy --strict` (**22 files, 0 issues**). External rights-cleared benchmark archive (VisA) remains honestly marked Pending owner acquisition.
+- **Issues / decisions:** Structured near-duplicate check applies when `luma_std > 2.0` so solid uniform test matrices remain valid while real textured copies across splits are rejected.
+- **Next:** Proceed immediately to Stage 5 — Advanced Platform Intelligence (`70% → 85%`).
+
+## 2026-12-11 - Stage 3 (60%): Modular React Workspace, Role-Gated Views & Vitest Suite
+
+- **Stage:** Stage 3 — Frontend Development (`45% → 60%`).
+- **Work completed:** Modularized `frontend/src/` into `utils/format.ts`, `components/` (`Common.tsx`, `Login.tsx`, `Overview.tsx`, `UploadPanel.tsx`, `InspectionDetail.tsx`), and `pages/` (`AssetsView.tsx`, `GovernanceView.tsx`, `WorkflowsView.tsx`, `ReportsView.tsx`, `AdminView.tsx`) alongside expanded `types.ts` and `api.ts`. Installed and configured Vitest + React Testing Library + `jsdom` (`vitest.config.ts`, `src/__tests__/components.test.tsx`). Added user/password login tab, role-aware sidebar tabs, hierarchy/product/batch/maintenance tabs, `escalation_requested` review button, review history display, SoD approval controls, workflow/notification inbox, filtered audit viewer, and JSON inspection report export.
+- **Tests and validation:** `tsc -b && vite build` (**built in 3.76s**), `npm.cmd test` (**4 Vitest component tests passed**), and expanded `npm.cmd run test:e2e -- --workers=1` (**5 Playwright + axe-core WCAG 2.1 A/AA tests passed in 24.7s**).
+- **Issues / decisions:** Restricted Vitest `include` glob to `src/**/*.test.{ts,tsx}` so Playwright E2E specs are not evaluated by Vitest, and formatted `<option>` labels in parent-asset select cleanly to avoid duplicate text matches during workstation creation E2E.
+- **Next:** Proceed immediately to Stage 4 — Core AI/ML Development (`60% → 70%`).
+
+## 2026-12-11 - Stage 2 (45%): Modular FastAPI Routers & Core Platform APIs
+
+- **Stage:** Stage 2 — Core Backend Development (`30% → 45%`).
+- **Work completed:** Split monolithic `api.py` into six modular FastAPI routers under `backend/src/forgesight/routers/` (`auth.py`, `assets.py`, `measurements.py`, `inspections.py`, `governance.py`, `workflows.py`, `deps.py`). Added `require_any_permission()` in `security.py`. Implemented full Stage 2 endpoints across User/Role/Tenant admin, Hierarchical Assets (`DELETE` protection + maintenance records), Product/Component effective-date overlap checks, Production Batch state machine, Dataset provenance & rights gate, Model lifecycle + SHA-256 Approval binding + Segregation-of-Duties (`403`), Workflows/Escalations/Notifications, filtered Audit events, `GET /inspections/{id}/reviews`, and reconciled `GET /reports/inspections`. Expanded OpenAPI contract test to cover all routes and created `backend/tests/test_stage2_backend.py`.
+- **Tests and validation:** `pytest backend/tests -q` (**85 passed**), `ruff check` (**0 errors**), `mypy --strict` (**22 files, 0 issues**), `npm.cmd run test:e2e -- --workers=1` (**4 passed in 24.0s**).
+- **Issues / decisions:** Caught and resolved permission split on model lifecycle transition (`ai_ml_engineer` owns `models:write` for `evaluated`, while `quality_engineer` owns `models:approve` for `approved`/`deployed`/`retired`) using `ModelsLifecycleDep` + per-target-state checks.
+- **Next:** Proceed immediately to Stage 3 — Frontend Development (`45% → 60%`).
+
+## 2026-12-11 - Stage 1 (30%): Foundation Strengthening, RBAC, Separation & Neon PostgreSQL Migrations
+
+- **Stage:** Stage 1 — Foundation Strengthening (`15% → 30%`).
+- **Work completed:** Added `.env.test.example` and isolated demo seeder `scripts/seed_demo.py` (`storage-demo/forgesight-demo.db`, `[DEMO]` labels). Fixed hardcoded `actor="local-operator"` in `api.py` (`create_asset`, `create_process_measurement`, `create_inspection`). Removed implicit `Base.metadata.create_all()` from default startup (`auto_create_schema=False` in `config.py`; `run-e2e.mjs` now runs `alembic upgrade head`). Added `rbac.py` (8 roles, 25 permissions), salted `scrypt` password hashing, `LoginRateLimiter`, and `require_permissions()` in `security.py`. Implemented 21 new ORM tables + `assets`/`predictions` lineage columns in `models.py` (fixing `passive_deletes="all"` for `RESTRICT` integrity) and Alembic revision `9c2d1f8a4b7e`.
+- **Tests and validation:** `pytest backend/tests -q` (**82 passed**), `ruff check` (**0 errors**), `mypy --strict` (**17 files, 0 issues**), `npm.cmd run build` (**passed**), `npm.cmd run test:e2e -- --workers=1` (**4 passed** with Alembic migration on startup), `scripts/seed_demo.py --reset` (**passed**), and `alembic -c backend\alembic.ini upgrade head` on Neon PostgreSQL (**passed**, `30` tables, `alembic_version=9c2d1f8a4b7e`).
+- **Issues / decisions:** Caught and fixed SQLAlchemy default `SET NULL` behavior on self-referential `Asset.children` delete using `passive_deletes="all"`.
+- **Next:** Proceed immediately to Stage 2 — Core Backend Development (`30% → 45%`).
+
+## 2026-12-11 - Stage 0 (15%): Full Project Audit, Documentation Consolidation & 8-PDF Package
+
+- **Stage:** Stage 0 — Requirements Consolidation, Documentation Finalization & Implementation Audit.
+- **Work completed:** Conducted full second-level repository & codebase audit against updated `Prompt.txt` (Local-Development-Only policy). Created 7 vector SVG diagrams (`docs/consolidated/diagrams/`), 8 consolidated Markdown specifications (`docs/consolidated/01_*.md`–`08_*.md`), 5 governance/audit/traceability/roadmap/verification/progress reports (`docs/reports/09_*`–`13_*`), updated `docs/README.md`, and upgraded `scripts/render_docs.py` (10.6pt typography, cover page, dynamic TOC, Page X of Y headers/footers, embedded vector SVGs) to generate all 8 PDFs in `docs/pdf/`. Added `Prompt.txt` to `.gitignore`.
+- **Tests and validation:** Executed live baseline checks: `pytest backend/tests -q` (**76 passed**), `ruff check` (**passed**), `mypy --strict` (**14 files, 0 issues**), `pip check` (**clean**), `npm.cmd run build` (**passed**), `npm.cmd run test:e2e -- --workers=1` (**4 Chromium tests passed**), and `scripts/render_docs.py` (**8 consolidated PDFs generated & validated**). Visually inspected `ForgeSight_06_System_Architecture_and_Design.pdf`.
+- **Issues / decisions needed:** Re-baselined progress from legacy M1-only `95%` to full-platform `15%` (Stage 0 complete). Recorded conflicts, `api.py` hardcoded `local-operator` audit actor defect, missing frontend component tests, `.gitignore` `docs` rule, and pending user decisions for Stage 1 DB target (SQLite vs. local PostgreSQL), Stage 4 dataset (VisA CC BY 4.0), and legacy doc cleanup.
+- **Next:** Pause at Phase G; wait for explicit user approval and decisions before beginning Stage 1 (`15% → 20%`).
+
 ## 2026-12-11 - 95% checkpoint: local PostgreSQL deployment gate
 
 - **Stage:** Stage 12 - deployment readiness.

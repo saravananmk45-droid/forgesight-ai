@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { delimiter, isAbsolute, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -6,7 +6,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const root = resolve(import.meta.dirname, '../..')
 const frontend = resolve(root, 'frontend')
-const python = process.env.PYTHON || 'python'
+const python = process.env.PYTHON || (
+  process.platform === 'win32'
+    ? resolve(root, '.venv/Scripts/python.exe')
+    : 'python'
+)
 const testDataRoot = await mkdtemp(join(tmpdir(), 'forgesight-e2e-'))
 const testDbPath = join(testDataRoot, 'forgesight.sqlite3').replaceAll('\\', '/')
 const env = {
@@ -19,10 +23,21 @@ const env = {
   APP_API_KEY: 'playwright-local-test-key-0123456789abcdef',
   APP_ENV: 'development',
   APP_DEBUG: 'false',
+  AUTO_CREATE_SCHEMA: 'false',
   ALLOWED_ORIGINS: 'http://127.0.0.1:4173,http://localhost:5173',
   DATABASE_URL: `sqlite:///${testDbPath}`,
+  DATABASE_URL_UNPOOLED: `sqlite:///${testDbPath}`,
   STORAGE_PATH: resolve(testDataRoot, 'media'),
   MODEL_PATH: resolve(testDataRoot, 'models/current.npz'),
+}
+
+const migrate = spawnSync(
+  python,
+  ['-m', 'alembic', '-c', 'backend/alembic.ini', 'upgrade', 'head'],
+  { cwd: root, env, stdio: 'inherit', windowsHide: true },
+)
+if (migrate.status !== 0) {
+  throw new Error(`Failed to apply Alembic migrations for E2E test DB (exit ${migrate.status})`)
 }
 
 const api = spawn(

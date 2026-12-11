@@ -10,9 +10,13 @@ from forgesight.backup import (
     restore_local_backup,
     verify_local_backup,
 )
-from forgesight.ml.baseline import BaselineModel, train_baseline
+from forgesight.ml.baseline import BaselineModel, train_baseline, train_patch_model
 from forgesight.ml.dataset import DatasetValidationError, validate_dataset
-from forgesight.ml.evaluation import evaluate_folders
+from forgesight.ml.evaluation import (
+    benchmark_cpu_inference,
+    evaluate_folders,
+    evaluate_manifest,
+)
 
 
 def main() -> None:
@@ -86,8 +90,54 @@ def main() -> None:
     restore_backup.add_argument("--archive", type=Path, required=True)
     restore_backup.add_argument("--target-dir", type=Path, required=True)
 
+    train_patch = subparsers.add_parser(
+        "train-patch", help="Fit calibrated CPU patch-stat-cpu-v2 model on authorized images"
+    )
+    train_patch.add_argument("--input-dir", type=Path, required=True)
+    train_patch.add_argument("--val-normal-dir", type=Path, required=False, default=None)
+    train_patch.add_argument("--target-fpr", type=float, default=0.05)
+    train_patch.add_argument("--model-path", type=Path, required=True)
+    train_patch.add_argument("--product-code", required=True)
+    train_patch.add_argument("--asset-id", required=True)
+    train_patch.add_argument("--source-description", required=True)
+    train_patch.add_argument("--rights-reference", required=True)
+    train_patch.add_argument("--dataset-name", required=True)
+    train_patch.add_argument("--source-url", required=True)
+    train_patch.add_argument("--dataset-version", required=True)
+    train_patch.add_argument("--license-id", required=True)
+    train_patch.add_argument("--acquisition-date", required=True)
+    train_patch.add_argument("--rights-reviewed", action="store_true")
+
+    eval_manifest = subparsers.add_parser(
+        "evaluate-manifest",
+        help="Evaluate an artifact on a validated manifest split with slice & leakage guards",
+    )
+    eval_manifest.add_argument("--model-path", type=Path, required=True)
+    eval_manifest.add_argument("--manifest", type=Path, required=True)
+    eval_manifest.add_argument("--dataset-dir", type=Path, required=True)
+    eval_manifest.add_argument("--product-code", required=True)
+    eval_manifest.add_argument("--asset-id", required=True)
+    eval_manifest.add_argument("--split", default="test")
+    eval_manifest.add_argument("--rights-reviewed", action="store_true")
+    eval_manifest.add_argument("--output", type=Path, required=True)
+
+    bench = subparsers.add_parser(
+        "benchmark-inference", help="Benchmark local CPU inference latency and memory"
+    )
+    bench.add_argument("--model-path", type=Path, required=True)
+    bench.add_argument("--sample-dir", type=Path, required=True)
+    bench.add_argument("--product-code", required=True)
+    bench.add_argument("--asset-id", required=True)
+    bench.add_argument("--iterations", type=int, default=15)
+
     args = parser.parse_args()
-    rights_gated_commands = {"train-baseline", "dataset-validate", "evaluate-baseline"}
+    rights_gated_commands = {
+        "train-baseline",
+        "train-patch",
+        "dataset-validate",
+        "evaluate-baseline",
+        "evaluate-manifest",
+    }
     if args.command in rights_gated_commands and not args.rights_reviewed:
         parser.error(
             "Review data rights before model use; pass --rights-reviewed only after review"
@@ -188,6 +238,86 @@ def main() -> None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2))
+    elif args.command == "train-patch":
+        input_dir = args.input_dir.resolve()
+        if (
+            not input_dir.is_dir()
+            or input_dir.name.lower() not in {"normal", "good"}
+            or input_dir.parent.name.lower() not in {"train", "training"}
+        ):
+            parser.error("Training input must be train/normal or train/good")
+        train_paths = sorted(
+            p
+            for p in input_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+        )
+        val_paths: list[Path] | None = None
+        if args.val_normal_dir is not None:
+            vdir = args.val_normal_dir.resolve()
+            if (
+                not vdir.is_dir()
+                or vdir.name.lower() not in {"normal", "good"}
+                or vdir.parent.name.lower() not in {"validation", "val"}
+            ):
+                parser.error("Validation input must be validation/normal or val/normal")
+            val_paths = sorted(
+                p
+                for p in vdir.iterdir()
+                if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+            )
+        try:
+            metadata = train_patch_model(
+                train_paths,
+                args.model_path,
+                product_code=args.product_code,
+                asset_external_id=args.asset_id,
+                source_description=args.source_description,
+                rights_reference=args.rights_reference,
+                validation_normal_paths=val_paths,
+                target_fpr=args.target_fpr,
+                dataset_provenance={
+                    "name": args.dataset_name,
+                    "source_url": args.source_url,
+                    "version": args.dataset_version,
+                    "license_id": args.license_id,
+                    "acquisition_date": args.acquisition_date,
+                },
+            )
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(metadata, indent=2))
+    elif args.command == "evaluate-manifest":
+        try:
+            report = evaluate_manifest(
+                BaselineModel(args.model_path),
+                args.manifest,
+                args.dataset_dir,
+                product_code=args.product_code,
+                asset_external_id=args.asset_id,
+                split=args.split,
+            )
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps(report, indent=2))
+    elif args.command == "benchmark-inference":
+        sample_paths = sorted(
+            p
+            for p in args.sample_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+        )
+        try:
+            bench_report = benchmark_cpu_inference(
+                BaselineModel(args.model_path),
+                sample_paths,
+                product_code=args.product_code,
+                asset_external_id=args.asset_id,
+                iterations=args.iterations,
+            )
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(bench_report, indent=2))
 
 
 if __name__ == "__main__":
