@@ -1,6 +1,7 @@
 import type {
   AIModelRecord,
   AdaptivePlanRecord,
+  AdminProvisionUserPayload,
   AlertEventRecord,
   AlertSlaReport,
   ApprovalRecord,
@@ -24,6 +25,7 @@ import type {
   OtpChallengeStartResponse,
   OtpLockoutRecord,
   OtpPolicyBundle,
+  PasswordlessOtpVerifyResponse,
   PlatformOverviewRecord,
   ProcessFingerprintRecord,
   ProcessMeasurement,
@@ -41,6 +43,7 @@ import type {
   TenantDrilldownRecord,
   TenantRecord,
   UserAccountRecord,
+  UserProfilePayload,
   WorkflowDef,
   WorkflowExecutionRecord,
   ZoneTerminalRecord,
@@ -94,9 +97,16 @@ async function fetchApi(path: string, init?: RequestInit) {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase()
   const headers = new Headers(init?.headers)
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !path.startsWith('/auth/login')) {
-    const csrfCookie = document.cookie.split('; ').find(cookie => cookie.startsWith('forgesight_csrf='))
-    headers.set('X-ForgeSight-CSRF', csrfCookie?.slice('forgesight_csrf='.length) || '')
+  if (
+    !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+    !path.startsWith('/auth/login') &&
+    !path.startsWith('/auth/otp/')
+  ) {
+    const csrfCookie = document.cookie
+      .split(/;\s*/)
+      .find(cookie => cookie.startsWith('forgesight_csrf='))
+    const rawCsrf = csrfCookie?.slice('forgesight_csrf='.length) || ''
+    headers.set('X-ForgeSight-CSRF', rawCsrf.replace(/^"(.*)"$/, '$1'))
   }
   const response = await fetchApi(path, { ...init, headers })
   return response.json() as Promise<T>
@@ -452,4 +462,39 @@ export const api = {
     }),
   alertSlaReport: () => request<AlertSlaReport>('/alerts/sla-report'),
   verifyAuditChain: () => request<AuditChainVerification>('/audit-events/verify-chain'),
+
+  requestEmailOtp: (email: string, password: string) =>
+    request<OtpChallengeStartResponse>('/auth/login-otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    }),
+  resendPasswordlessOtp: (challengeId: string) =>
+    request<OtpChallengeStartResponse>('/auth/login-otp/resend', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_id: challengeId }),
+    }),
+  verifyPasswordlessOtp: (challengeId: string, otpCode: string, email?: string) =>
+    request<PasswordlessOtpVerifyResponse>('/auth/login-otp/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_id: challengeId, email, otp_code: otpCode }),
+    }),
+  updateMyProfile: (body: UserProfilePayload) =>
+    request<{ status: string; profile_completed: boolean; redirect_to: string }>('/users/me/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  provisionAdminUser: (body: AdminProvisionUserPayload) =>
+    request<UserAccountRecord>('/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  resyncAdminUserKeycloak: (userId: string) =>
+    request<UserAccountRecord>(`/admin/users/${encodeURIComponent(userId)}/sync-keycloak`, {
+      method: 'POST',
+    }),
 }

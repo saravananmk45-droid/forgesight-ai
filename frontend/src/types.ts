@@ -1,6 +1,14 @@
 export type SessionInfo = {
   status: string
   actor: string
+  email?: string
+  full_name?: string
+  employee_id?: string | null
+  phone_number?: string | null
+  department?: string | null
+  designation?: string | null
+  shift?: string | null
+  profile_completed?: boolean
   tenant_id: string
   plant_id?: string | null
   zone_ids?: string[]
@@ -23,6 +31,16 @@ export type UserAccountRecord = {
   status: string
   roles: string[]
   created_at: string
+  employee_id?: string | null
+  phone_number?: string | null
+  department?: string | null
+  designation?: string | null
+  plant_id?: string | null
+  zone_ids?: string[]
+  shift?: string | null
+  profile_completed?: boolean
+  keycloak_user_id?: string | null
+  keycloak_sync_status?: 'synced' | 'pending' | 'failed' | string
 }
 
 export type TenantRecord = {
@@ -686,4 +704,39 @@ export type AlertSlaReport = {
   resolved_alerts: number
   avg_ack_seconds: number
   avg_resolve_seconds: number
+}
+
+export type PasswordlessOtpVerifyResponse = {
+  status: string
+  actor: string
+  email: string
+  tenant_id: string
+  roles: string[]
+  profile_completed: boolean
+  redirect_to: string
+}
+
+export type UserProfilePayload = {
+  full_name: string
+  employee_id: string
+  phone_number: string
+  department: string
+  designation: string
+  plant_id: string
+  shift: 'day_a' | 'swing_b' | 'night_c'
+}
+
+export type AdminProvisionUserPayload = {
+  email: string
+  full_name: string
+  password: string
+  role: CanonicalRole
+  tenant_id?: string
+  plant_id: string
+  zone_ids: string[]
+  department: string
+  designation?: string
+  shift: 'day_a' | 'swing_b' | 'night_c'
+  employee_id?: string
+  phone_number?: string
 }

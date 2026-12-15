@@ -1,0 +1,47 @@
+/* ForgeSight AI — Unified Global Design Tokens (High-Legibility Industrial Typography & Contrast) */
+:root {
+  --font-sans: 'DM Sans', Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Manrope', var(--font-sans);
+  --font-mono: 'JetBrains Mono', Consolas, 'Courier New', monospace;
+
+  /* Mandatory >=14px minimum typography floor */
+  --text-meta: 0.875rem;      /* 14px minimum metadata/badge floor */
+  --text-base: 1rem;          /* 16px body & control text */
+  --text-lead: 1.125rem;      /* 18px subheadings */
+  --text-section: 1.5rem;     /* 24px section titles (22px-26px range) */
+  --text-hero: 2rem;          /* 32px page hero titles (30px-36px range) */
+
+  /* Industrial Slate/Navy + Brand Accent Surfaces */
+  --fs-navy-950: #09131c;
+  --fs-navy-900: #0f172a;
+  --fs-navy-800: #1e293b;
+  --fs-slate-700: #334155;
+  --fs-slate-600: #475569;
+  --fs-slate-500: #64748b;
+  --fs-border: #cbd5e1;
+  --fs-border-soft: #e2e8f0;
+  --fs-bg-canvas: #f4f6f9;
+  --fs-bg-surface: #ffffff;
+  --fs-bg-elevated: #f8fafc;
+
+  /* Primary Brand & Semantic Status Tokens (WCAG 2.1 AA compliant) */
+  --fs-brand-primary: #0f62fe;
+  --fs-brand-hover: #0043ce;
+  --fs-brand-soft: #eff6ff;
+  --fs-success: #047857;
+  --fs-success-soft: #ecfdf5;
+  --fs-warning: #b45309;
+  --fs-warning-soft: #fffbeb;
+  --fs-danger: #b91c1c;
+  --fs-danger-hover: #991b1b;
+  --fs-danger-soft: #fef2f2;
+
+  /* Elevation & GPU Motion */
+  --fs-radius-md: 10px;
+  --fs-radius-lg: 14px;
+  --fs-radius-xl: 18px;
+  --fs-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
+  --fs-shadow-lg: 0 16px 34px rgba(15, 98, 254, 0.14), 0 6px 14px rgba(15, 23, 42, 0.08);
+  --fs-ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
+  --fs-focus-ring: 0 0 0 3px rgba(15, 98, 254, 0.32);
+}

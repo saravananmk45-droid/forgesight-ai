@@ -718,7 +718,18 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
     expected = {
         "/api/v1/health": {"get": {"200", "503"}},
         "/api/v1/auth/login": {"post": {"200", "401", "422", "503"}},
-        "/api/v1/auth/register": {"post": {"201", "409", "422"}},
+        "/api/v1/auth/register": {"post": {"201", "403", "409", "422"}},
+        "/api/v1/auth/otp/request": {"post": {"200", "401", "422", "423", "429", "503"}},
+        "/api/v1/auth/login-otp/request": {"post": {"200", "401", "422", "423", "429", "503"}},
+        "/api/v1/auth/otp/resend": {
+            "post": {"200", "400", "401", "404", "422", "423", "429", "503"}
+        },
+        "/api/v1/auth/login-otp/resend": {
+            "post": {"200", "400", "401", "404", "422", "423", "429", "503"}
+        },
+        "/api/v1/auth/otp/verify": {"post": {"200", "401", "403", "422", "423"}},
+        "/api/v1/auth/login-otp/verify": {"post": {"200", "401", "403", "422", "423"}},
+        "/api/v1/users/me/profile": {"patch": {"200", "404", "422"}},
         "/api/v1/auth/login/start": {"post": {"200", "401", "403", "422", "423", "429", "503"}},
         "/api/v1/auth/login/resend-otp": {
             "post": {"200", "400", "403", "404", "422", "423", "429", "503"}
@@ -735,7 +746,8 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
         "/api/v1/users/{user_id}/status": {"post": {"200", "404", "422"}},
         "/api/v1/tenants": {"get": {"200"}, "post": {"201", "409", "422"}},
         "/api/v1/admin/overview": {"get": {"200"}},
-        "/api/v1/admin/users": {"get": {"200"}},
+        "/api/v1/admin/users": {"get": {"200"}, "post": {"201", "409", "422"}},
+        "/api/v1/admin/users/{user_id}/sync-keycloak": {"post": {"200", "404"}},
         "/api/v1/admin/tenants/{tenant_id}/summary": {"get": {"200", "404"}},
         "/api/v1/model": {"get": {"200"}},
         "/api/v1/assets": {
@@ -865,6 +877,12 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
                 "/api/v1/health",
                 "/api/v1/auth/login",
                 "/api/v1/auth/register",
+                "/api/v1/auth/otp/request",
+                "/api/v1/auth/login-otp/request",
+                "/api/v1/auth/otp/resend",
+                "/api/v1/auth/login-otp/resend",
+                "/api/v1/auth/otp/verify",
+                "/api/v1/auth/login-otp/verify",
                 "/api/v1/auth/login/start",
                 "/api/v1/auth/login/resend-otp",
                 "/api/v1/auth/login/verify-otp",

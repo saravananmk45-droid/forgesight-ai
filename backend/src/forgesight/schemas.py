@@ -57,6 +57,16 @@ class UserRead(BaseModel):
     status: str
     roles: list[str]
     created_at: datetime
+    employee_id: str | None = None
+    phone_number: str | None = None
+    department: str | None = None
+    designation: str | None = None
+    plant_id: str | None = None
+    zone_ids: list[str] = Field(default_factory=list)
+    shift: str | None = None
+    profile_completed: bool = False
+    keycloak_user_id: str | None = None
+    keycloak_sync_status: str = "pending"
 
 
 class AssetCreate(BaseModel):
@@ -1017,3 +1027,74 @@ class AlertResolveRequest(BaseModel):
         "confirmed_defect", "false_positive", "inconclusive", "escalation_requested"
     ]
     note: str = Field(min_length=3, max_length=500)
+
+
+class PasswordlessOtpRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class PasswordlessOtpResendRequest(BaseModel):
+    challenge_id: str | None = Field(default=None, min_length=1, max_length=64)
+    email: str | None = Field(default=None, min_length=5, max_length=255)
+
+    @model_validator(mode="after")
+    def require_challenge_or_email(self) -> "PasswordlessOtpResendRequest":
+        if not self.challenge_id and not self.email:
+            raise ValueError("challenge_id or email is required")
+        return self
+
+
+class PasswordlessOtpVerifyRequest(BaseModel):
+    challenge_id: str | None = Field(default=None, min_length=1, max_length=64)
+    email: str | None = Field(default=None, min_length=5, max_length=255)
+    otp_code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+
+    @model_validator(mode="after")
+    def require_challenge_or_email(self) -> "PasswordlessOtpVerifyRequest":
+        if not self.challenge_id and not self.email:
+            raise ValueError("challenge_id or email is required")
+        return self
+
+
+class PasswordlessOtpVerifyResponse(BaseModel):
+    status: str
+    actor: str
+    email: str
+    tenant_id: str
+    roles: list[str]
+    profile_completed: bool
+    redirect_to: str
+
+
+class UserProfileUpdateRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=200)
+    employee_id: str = Field(min_length=2, max_length=100)
+    phone_number: str = Field(default="", max_length=40)
+    department: str = Field(default="", max_length=120)
+    designation: str = Field(default="", max_length=120)
+    plant_id: str = Field(default="PLANT-01", max_length=100)
+    shift: Literal["day_a", "swing_b", "night_c"] = "day_a"
+
+
+class AdminProvisionUserRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    full_name: str = Field(min_length=2, max_length=200)
+    password: str = Field(min_length=8, max_length=256)
+    role: Literal[
+        "platform_super_admin",
+        "plant_admin",
+        "quality_engineer",
+        "machine_operator",
+        "maintenance_engineer",
+        "ml_engineer",
+        "compliance_auditor",
+    ]
+    tenant_id: str | None = Field(default=None, min_length=2, max_length=100)
+    plant_id: str = Field(default="PLANT-01", max_length=100)
+    zone_ids: list[str] = Field(default_factory=list)
+    department: str = Field(default="Shop Floor Operations", max_length=120)
+    designation: str = Field(default="", max_length=120)
+    shift: Literal["day_a", "swing_b", "night_c"] = "day_a"
+    employee_id: str | None = Field(default=None, max_length=100)
+    phone_number: str | None = Field(default=None, max_length=40)

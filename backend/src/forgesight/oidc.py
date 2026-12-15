@@ -391,17 +391,21 @@ def resolve_or_provision_oidc_user(
         session, claims=claims, configured_tenant_id=configured_tenant_id
     )
 
-    ext = session.scalar(
-        select(ExternalIdentity)
-        .options(
-            joinedload(ExternalIdentity.user)
-            .joinedload(UserAccount.role_assignments)
-            .joinedload(UserRoleAssignment.role)
+    ext = (
+        session.scalars(
+            select(ExternalIdentity)
+            .options(
+                joinedload(ExternalIdentity.user)
+                .joinedload(UserAccount.role_assignments)
+                .joinedload(UserRoleAssignment.role)
+            )
+            .where(
+                ExternalIdentity.issuer == claims.issuer,
+                ExternalIdentity.subject == claims.subject,
+            )
         )
-        .where(
-            ExternalIdentity.issuer == claims.issuer,
-            ExternalIdentity.subject == claims.subject,
-        )
+        .unique()
+        .first()
     )
 
     if ext is not None:
@@ -438,13 +442,17 @@ def resolve_or_provision_oidc_user(
         return user, db_roles, permissions_for_roles(db_roles), effective_tenant_id
 
     # Check if an existing active user with the same email already lives in this tenant.
-    existing_user = session.scalar(
-        select(UserAccount)
-        .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
-        .where(
-            UserAccount.tenant_id == effective_tenant_id,
-            UserAccount.email == claims.email,
+    existing_user = (
+        session.scalars(
+            select(UserAccount)
+            .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
+            .where(
+                UserAccount.tenant_id == effective_tenant_id,
+                UserAccount.email == claims.email,
+            )
         )
+        .unique()
+        .first()
     )
     if existing_user is not None:
         if existing_user.status != "active":

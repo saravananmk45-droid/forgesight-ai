@@ -1,6 +1,7 @@
 """Domain routers for ForgeSight AI."""
 
 from forgesight.routers import (
+    admin_users,
     alerts,
     assets,
     auth,
@@ -13,6 +14,7 @@ from forgesight.routers import (
 )
 
 __all__ = [
+    "admin_users",
     "alerts",
     "assets",
     "auth",

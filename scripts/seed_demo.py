@@ -12,6 +12,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from forgesight.config import Settings
 from forgesight.models import (
     Asset,
     AuditEvent,
@@ -28,6 +29,7 @@ from forgesight.models import (
 )
 from forgesight.rbac import ensure_tenant_and_rbac
 from forgesight.security import hash_password
+from forgesight.services.bootstrap_seed import seed_root_super_admin
 from PIL import Image
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -64,6 +66,14 @@ def seed_demo(demo_dir: Path, *, reset: bool = False) -> dict[str, str]:
     session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     try:
         with session_factory.begin() as session:
+            seed_root_super_admin(
+                session,
+                Settings(
+                    app_api_key="demo-seed-placeholder-secret-0123456789abcdef",  # type: ignore[arg-type]
+                    tenant_id=DEMO_TENANT_ID,
+                    database_url=db_url,
+                ),
+            )
             ensure_tenant_and_rbac(
                 session, DEMO_TENANT_ID, tenant_name="[DEMO] Local Assembly Plant"
             )

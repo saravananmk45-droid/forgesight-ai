@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import Exists, and_, delete, exists, func, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import Session, joinedload
 
 from forgesight.config import Settings
 from forgesight.models import (
@@ -17,6 +17,7 @@ from forgesight.models import (
     AuditEvent,
     Dataset,
     Inspection,
+    OtpChallenge,
     OtpLockout,
     QualityMemoryEntry,
     Review,
@@ -37,6 +38,7 @@ from forgesight.otp import (
     ensure_account_not_otp_locked,
     get_or_create_otp_config,
     issue_email_otp_challenge,
+    issue_passwordless_otp_for_account,
     mask_email,
     resend_email_otp_challenge,
     verify_credentials_with_keycloak,
@@ -47,6 +49,11 @@ from forgesight.rbac import (
     ROLE_PERMISSIONS,
     ensure_tenant_and_rbac,
     normalize_role_name,
+)
+from forgesight.routers.admin_users import (
+    fetch_user_with_roles,
+    parse_zone_ids,
+    serialize_user_read,
 )
 from forgesight.routers.deps import (
     PrincipalDep,
@@ -65,6 +72,10 @@ from forgesight.schemas import (
     OtpConfigUpdate,
     OtpLockoutRead,
     OtpPolicyBundleRead,
+    PasswordlessOtpRequest,
+    PasswordlessOtpResendRequest,
+    PasswordlessOtpVerifyRequest,
+    PasswordlessOtpVerifyResponse,
     PlatformActivityRead,
     PlatformOverviewRead,
     RegisterRequest,
@@ -76,6 +87,7 @@ from forgesight.schemas import (
     TenantRead,
     TenantSummaryRead,
     UserCreate,
+    UserProfileUpdateRequest,
     UserRead,
     UserStatusUpdate,
 )
@@ -88,22 +100,32 @@ from forgesight.security import (
     verify_password,
     verify_secret,
 )
+from forgesight.services.audit_chain import record_chained_audit
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _user_read(user: UserAccount) -> UserRead:
-    roles = sorted({assignment.role.name for assignment in user.role_assignments})
-    return UserRead(
-        id=user.id,
-        tenant_id=user.tenant_id,
-        username=user.username,
-        email=user.email,
-        display_name=user.display_name,
-        status=user.status,
-        roles=roles,
-        created_at=user.created_at,
+def _set_session_cookies(
+    response: Response, settings: Settings, session_token: str, csrf_token: str
+) -> None:
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=session_token,
+        httponly=True,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=8 * 60 * 60,
+        path="/",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=csrf_token,
+        httponly=False,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=8 * 60 * 60,
+        path="/",
     )
 
 
@@ -154,20 +176,28 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict[s
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             )
     else:
-        assert payload.username is not None and payload.password is not None
+        if payload.username is None or payload.password is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Username and password are required",
+            )
         try:
             with request.app.state.session_factory() as lookup_session:
-                user = lookup_session.scalar(
-                    select(UserAccount)
-                    .options(
-                        joinedload(UserAccount.role_assignments).joinedload(
-                            UserRoleAssignment.role
+                user = (
+                    lookup_session.scalars(
+                        select(UserAccount)
+                        .options(
+                            joinedload(UserAccount.role_assignments).joinedload(
+                                UserRoleAssignment.role
+                            )
+                        )
+                        .where(
+                            UserAccount.tenant_id == settings.tenant_id,
+                            UserAccount.username == payload.username,
                         )
                     )
-                    .where(
-                        UserAccount.tenant_id == settings.tenant_id,
-                        UserAccount.username == payload.username,
-                    )
+                    .unique()
+                    .first()
                 )
         except SQLAlchemyError as exc:
             logger.exception("Could not look up user credentials")
@@ -212,24 +242,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict[s
     session_token, csrf_token = issue_session(
         settings, subject=actor, user_id=user_id, roles=roles
     )
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=session_token,
-        httponly=True,
-        secure=settings.app_env == "production",
-        samesite="strict",
-        max_age=8 * 60 * 60,
-        path="/",
-    )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=settings.app_env == "production",
-        samesite="strict",
-        max_age=8 * 60 * 60,
-        path="/",
-    )
+    _set_session_cookies(response, settings, session_token, csrf_token)
     return {"status": "authenticated"}
 
 
@@ -289,6 +302,7 @@ def oidc_exchange_session(
             rate_limiter.record_failure(
                 rate_key, window_seconds=settings.auth_rate_limit_window_seconds
             )
+            # pyrefly: ignore[unnecessary-type-conversion]
             detail_text = str(exc.detail)
             if "tenant" not in detail_text.lower():
                 try:
@@ -333,25 +347,10 @@ def oidc_exchange_session(
         user_id=user.id,
         tenant_id=resolved_tenant_id,
         roles=db_roles,
+        plant_id=user.plant_id,
+        zone_ids=tuple(parse_zone_ids(user.zone_ids_json)),
     )
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=session_token,
-        httponly=True,
-        secure=settings.app_env == "production",
-        samesite="strict",
-        max_age=8 * 60 * 60,
-        path="/",
-    )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=settings.app_env == "production",
-        samesite="strict",
-        max_age=8 * 60 * 60,
-        path="/",
-    )
+    _set_session_cookies(response, settings, session_token, csrf_token)
     return {
         "status": "authenticated",
         "actor": user.username,
@@ -454,6 +453,7 @@ def login_email_otp_start(
                         tenant_id=settings.tenant_id,
                         actor=normalized_email[:200],
                         action="auth.login.failed",
+                        # pyrefly: ignore[unnecessary-type-conversion]
                         target_id=str(exc.detail)[:100],
                     )
                 )
@@ -604,25 +604,10 @@ def login_email_otp_verify(
         user_id=user.id,
         tenant_id=resolved_tenant_id,
         roles=db_roles,
+        plant_id=user.plant_id,
+        zone_ids=tuple(parse_zone_ids(user.zone_ids_json)),
     )
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=session_token,
-        httponly=True,
-        secure=settings.app_env == "production",
-        samesite="strict",
-        max_age=8 * 60 * 60,
-        path="/",
-    )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=settings.app_env == "production",
-        samesite="strict",
-        max_age=8 * 60 * 60,
-        path="/",
-    )
+    _set_session_cookies(response, settings, session_token, csrf_token)
     return {
         "status": "authenticated",
         "actor": user.username,
@@ -631,7 +616,7 @@ def login_email_otp_verify(
     }
 
 
-def _build_otp_policy_bundle(session: SessionDep) -> OtpPolicyBundleRead:
+def _build_otp_policy_bundle(session: Session) -> OtpPolicyBundleRead:
     cfg = get_or_create_otp_config(session)
     now = datetime.now(UTC)
     lockouts = list(
@@ -721,14 +706,268 @@ def unlock_otp_lockout(
     return OtpLockoutRead.model_validate(lockout)
 
 
+_ROLE_HOME_PRIORITY: tuple[tuple[str, str], ...] = (
+    ("platform_super_admin", "/super-admin/control-plane"),
+    ("plant_admin", "/admin/plant"),
+    ("quality_engineer", "/quality/workbench"),
+    ("machine_operator", "/operator/hmi"),
+    ("maintenance_engineer", "/maintenance/reliability"),
+    ("ml_engineer", "/ml/studio"),
+    ("compliance_auditor", "/audit/ledger"),
+)
+
+
+def _role_home_route(roles: tuple[str, ...] | list[str]) -> str:
+    normalized = {normalize_role_name(r) for r in roles}
+    for role_key, route in _ROLE_HOME_PRIORITY:
+        if role_key in normalized:
+            return route
+    return "/overview"
+
+
+@router.post("/auth/otp/request", response_model=EmailOtpLoginStartResponse)
+@router.post("/auth/login-otp/request", response_model=EmailOtpLoginStartResponse)
+def request_passwordless_email_otp(
+    payload: PasswordlessOtpRequest, request: Request, session: SessionDep
+) -> EmailOtpLoginStartResponse:
+    settings: Settings = request.app.state.settings
+    normalized_email = payload.email.strip().lower()
+    rate_limiter: LoginRateLimiter = request.app.state.rate_limiter
+    client_host = request.client.host if request.client else "unknown"
+    rate_key = f"{client_host}:otp:{normalized_email}"
+    rate_limiter.check(
+        rate_key,
+        max_attempts=settings.auth_rate_limit_max_attempts,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+    )
+
+    user = (
+        session.scalars(
+            select(UserAccount)
+            .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
+            .where(func.lower(UserAccount.email) == normalized_email)
+            .order_by(UserAccount.created_at.asc())
+        )
+        .unique()
+        .first()
+    )
+    if (
+        user is None
+        or user.status != "active"
+        or not verify_password(payload.password, user.password_hash)
+    ):
+        rate_limiter.record_failure(
+            rate_key, window_seconds=settings.auth_rate_limit_window_seconds
+        )
+        session.add(
+            AuditEvent(
+                tenant_id=user.tenant_id if user is not None else settings.tenant_id,
+                actor=normalized_email[:200],
+                action="auth.otp.credential_failed",
+                target_id="invalid_email_or_password",
+            )
+        )
+        session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    roles = tuple(
+        sorted({normalize_role_name(a.role.name) for a in user.role_assignments})
+    ) or ("machine_operator",)
+    challenge, active_config = issue_passwordless_otp_for_account(
+        session,
+        keycloak_sub=user.keycloak_user_id or f"local-user:{user.id}",
+        email=user.email,
+        username=user.username,
+        display_name=user.display_name,
+        tenant_id=user.tenant_id,
+        roles=roles,
+        settings=settings,
+        sender_override=getattr(request.app.state, "otp_sender", None),
+        request_ip=client_host,
+    )
+    session.add(
+        AuditEvent(
+            tenant_id=user.tenant_id,
+            actor=user.email,
+            action="auth.otp.requested",
+            target_id=challenge.id,
+        )
+    )
+    session.commit()
+    return EmailOtpLoginStartResponse(
+        status="otp_required",
+        challenge_id=challenge.id,
+        masked_email=mask_email(user.email),
+        expires_in_seconds=active_config.otp_expiry_seconds,
+        resend_cooldown_seconds=active_config.resend_cooldown_seconds,
+        max_attempts=active_config.max_verification_attempts,
+    )
+
+
+def _resolve_active_otp_challenge_id(
+    session: Session, *, challenge_id: str | None, email: str | None
+) -> str:
+    if challenge_id:
+        return challenge_id
+    if email:
+        normalized = email.strip().lower()
+        latest = session.scalar(
+            select(OtpChallenge)
+            .where(
+                func.lower(OtpChallenge.email) == normalized,
+                OtpChallenge.login_scope == "unified",
+                OtpChallenge.consumed_at.is_(None),
+                OtpChallenge.invalidated_at.is_(None),
+            )
+            .order_by(OtpChallenge.created_at.desc())
+        )
+        if latest is not None:
+            return latest.id
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="No active verification challenge found; verify credentials and request a new OTP",
+    )
+
+
+@router.post("/auth/otp/resend", response_model=EmailOtpLoginStartResponse)
+@router.post("/auth/login-otp/resend", response_model=EmailOtpLoginStartResponse)
+def resend_passwordless_email_otp(
+    payload: PasswordlessOtpResendRequest, request: Request, session: SessionDep
+) -> EmailOtpLoginStartResponse:
+    settings: Settings = request.app.state.settings
+    client_host = request.client.host if request.client else "unknown"
+    resolved_challenge_id = _resolve_active_otp_challenge_id(
+        session, challenge_id=payload.challenge_id, email=payload.email
+    )
+    challenge, active_config = resend_email_otp_challenge(
+        session,
+        challenge_id=resolved_challenge_id,
+        login_scope="unified",
+        settings=settings,
+        sender_override=getattr(request.app.state, "otp_sender", None),
+        request_ip=client_host,
+        allow_dev_console_fallback=(settings.app_env != "production"),
+    )
+    session.add(
+        AuditEvent(
+            tenant_id=challenge.tenant_id,
+            actor=challenge.email,
+            action="auth.otp.resent",
+            target_id=challenge.id,
+        )
+    )
+    session.commit()
+    return EmailOtpLoginStartResponse(
+        status="otp_required",
+        challenge_id=challenge.id,
+        masked_email=mask_email(challenge.email),
+        expires_in_seconds=active_config.otp_expiry_seconds,
+        resend_cooldown_seconds=active_config.resend_cooldown_seconds,
+        max_attempts=active_config.max_verification_attempts,
+    )
+
+
+@router.post("/auth/otp/verify", response_model=PasswordlessOtpVerifyResponse)
+@router.post("/auth/login-otp/verify", response_model=PasswordlessOtpVerifyResponse)
+def verify_passwordless_email_otp(
+    payload: PasswordlessOtpVerifyRequest,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+) -> PasswordlessOtpVerifyResponse:
+    settings: Settings = request.app.state.settings
+    resolved_challenge_id = _resolve_active_otp_challenge_id(
+        session, challenge_id=payload.challenge_id, email=payload.email
+    )
+    claims = verify_email_otp_challenge(
+        session,
+        challenge_id=resolved_challenge_id,
+        otp_code=payload.otp_code,
+        login_scope="unified",
+        settings=settings,
+    )
+    user = (
+        session.scalars(
+            select(UserAccount)
+            .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
+            .where(
+                UserAccount.tenant_id == (claims.tenant_id or settings.tenant_id),
+                func.lower(UserAccount.email) == claims.email.strip().lower(),
+            )
+        )
+        .unique()
+        .first()
+    )
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is no longer provisioned",
+        )
+    if user.status != "active":
+        raise HTTPException(status_code=423, detail="Account is disabled or locked")
+
+    user.email_verified = True
+    db_roles = sorted(
+        {normalize_role_name(assignment.role.name) for assignment in user.role_assignments}
+    )
+    if not db_roles:
+        db_roles = [normalize_role_name(r) for r in claims.roles] or ["machine_operator"]
+
+    session.execute(
+        delete(RevokedSession).where(RevokedSession.expires_at <= datetime.now(UTC))
+    )
+    record_chained_audit(
+        session,
+        tenant_id=user.tenant_id,
+        actor=user.username,
+        action="auth.otp.verified",
+        target_id=user.id,
+    )
+    session.commit()
+
+    rate_limiter: LoginRateLimiter = request.app.state.rate_limiter
+    client_host = request.client.host if request.client else "unknown"
+    rate_limiter.reset(f"{client_host}:otp:{claims.email}")
+
+    zone_tuple = tuple(parse_zone_ids(user.zone_ids_json))
+    session_token, csrf_token = issue_session(
+        settings,
+        subject=user.username,
+        user_id=user.id,
+        tenant_id=user.tenant_id,
+        roles=tuple(db_roles),
+        plant_id=user.plant_id,
+        zone_ids=zone_tuple,
+    )
+    _set_session_cookies(response, settings, session_token, csrf_token)
+    role_home = _role_home_route(db_roles)
+    return PasswordlessOtpVerifyResponse(
+        status="authenticated",
+        actor=user.username,
+        email=user.email,
+        tenant_id=user.tenant_id,
+        roles=db_roles,
+        profile_completed=user.profile_completed,
+        redirect_to=role_home if user.profile_completed else "/welcome",
+    )
+
+
 @router.post("/auth/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def register_user(
     payload: RegisterRequest,
     request: Request,
     session: SessionDep,
 ) -> UserRead:
-    """Self-service onboarding endpoint wired from the /register Sign-Up UI."""
+    """Self-service registration endpoint restricted to local dev legacy mode."""
     settings: Settings = request.app.state.settings
+    if settings.auth_mode in {"hybrid", "keycloak"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public self-registration is disabled. Contact your Platform Super Admin.",
+        )
     tenant_id = settings.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
     session.flush()
@@ -772,25 +1011,113 @@ def register_user(
             detail="An account with this Employee ID or work email already exists",
         ) from exc
 
-    stored = session.scalar(
-        select(UserAccount)
-        .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
-        .where(UserAccount.id == user.id)
-    )
-    assert stored is not None
-    return _user_read(stored)
+    stored = fetch_user_with_roles(session, user.id)
+    if stored is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Registered user could not be loaded",
+        )
+    return serialize_user_read(stored)
 
 
 @router.get("/auth/session")
-def session_status(principal: PrincipalDep) -> dict[str, object]:
+def session_status(session: SessionDep, principal: PrincipalDep) -> dict[str, object]:
+    user = None
+    if principal.user_id:
+        user = session.get(UserAccount, principal.user_id)
+    if user is None:
+        user = session.scalar(
+            select(UserAccount).where(
+                UserAccount.tenant_id == principal.tenant_id,
+                UserAccount.username == principal.actor,
+            )
+        )
+    zone_ids = list(principal.zone_ids)
+    plant_id = principal.plant_id
+    email = principal.actor if "@" in principal.actor else f"{principal.actor}@forgesight.local"
+    full_name = principal.actor
+    profile_completed = False
+    employee_id: str | None = None
+    phone_number: str | None = None
+    department: str | None = None
+    designation: str | None = None
+    shift: str | None = None
+    if user is not None:
+        email = user.email
+        full_name = user.display_name
+        profile_completed = user.profile_completed
+        employee_id = user.employee_id
+        phone_number = user.phone_number
+        department = user.department
+        designation = user.designation
+        shift = user.shift
+        plant_id = user.plant_id or plant_id
+        if not zone_ids:
+            zone_ids = parse_zone_ids(user.zone_ids_json)
     return {
         "status": "authenticated",
         "actor": principal.actor,
+        "email": email,
+        "full_name": full_name,
+        "employee_id": employee_id,
+        "phone_number": phone_number,
+        "department": department,
+        "designation": designation,
+        "shift": shift,
+        "profile_completed": profile_completed,
         "tenant_id": principal.tenant_id,
-        "plant_id": principal.plant_id,
-        "zone_ids": list(principal.zone_ids),
+        "plant_id": plant_id,
+        "zone_ids": zone_ids,
         "roles": list(principal.roles),
         "permissions": sorted(principal.permissions),
+    }
+
+
+@router.patch("/users/me/profile")
+def update_my_profile(
+    payload: UserProfileUpdateRequest,
+    session: SessionDep,
+    principal: PrincipalDep,
+) -> dict[str, object]:
+    user = None
+    if principal.user_id:
+        user = session.get(UserAccount, principal.user_id)
+    if user is None:
+        user = session.scalar(
+            select(UserAccount).where(
+                UserAccount.tenant_id == principal.tenant_id,
+                UserAccount.username == principal.actor,
+            )
+        )
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Provisioned user profile could not be resolved",
+        )
+    user.display_name = payload.full_name.strip()
+    user.employee_id = payload.employee_id.strip()
+    user.phone_number = payload.phone_number.strip() or None
+    user.department = payload.department.strip() or None
+    user.designation = payload.designation.strip() or None
+    user.plant_id = payload.plant_id.strip() or "PLANT-01"
+    user.shift = payload.shift
+    user.profile_completed = True
+    record_chained_audit(
+        session,
+        tenant_id=user.tenant_id,
+        actor=principal.actor,
+        action="user.profile.completed",
+        target_id=user.id,
+    )
+    session.commit()
+    return {
+        "status": "updated",
+        "profile_completed": True,
+        "redirect_to": _role_home_route(principal.roles),
+        "employee_id": user.employee_id,
+        "full_name": user.display_name,
+        "plant_id": user.plant_id,
+        "shift": user.shift,
     }
 
 
@@ -816,7 +1143,7 @@ def list_users(
         .unique()
         .all()
     )
-    return [_user_read(user) for user in users]
+    return [serialize_user_read(user) for user in users]
 
 
 @router.post("/users", response_model=UserRead, status_code=status.HTTP_201_CREATED)
@@ -884,13 +1211,13 @@ def create_user(
             detail="A user with this username or email already exists in the tenant",
         ) from exc
 
-    stored = session.scalar(
-        select(UserAccount)
-        .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
-        .where(UserAccount.id == user.id)
-    )
-    assert stored is not None
-    return _user_read(stored)
+    stored = fetch_user_with_roles(session, user.id)
+    if stored is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Created user could not be loaded",
+        )
+    return serialize_user_read(stored)
 
 
 @router.post("/users/{user_id}/status", response_model=UserRead)
@@ -901,11 +1228,7 @@ def update_user_status(
     principal: UsersManageDep,
 ) -> UserRead:
     tenant_id = principal.tenant_id
-    user = session.scalar(
-        select(UserAccount)
-        .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
-        .where(UserAccount.id == user_id, UserAccount.tenant_id == tenant_id)
-    )
+    user = fetch_user_with_roles(session, user_id, tenant_id=tenant_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     target_roles = {assignment.role.name for assignment in user.role_assignments}
@@ -927,8 +1250,10 @@ def update_user_status(
         )
     )
     session.commit()
-    session.refresh(user)
-    return _user_read(user)
+    refreshed = fetch_user_with_roles(session, user.id, tenant_id=tenant_id)
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return serialize_user_read(refreshed)
 
 
 @router.get("/tenants", response_model=list[TenantRead])
@@ -976,14 +1301,16 @@ def _closing_review_subquery() -> Exists:
     )
 
 
-def _compute_tenant_summary(session: SessionDep, tenant: Tenant) -> TenantSummaryRead:
+def _compute_tenant_summary(session: Session, tenant: Tenant) -> TenantSummaryRead:
     tid = tenant.id
+    # pyrefly: ignore[unnecessary-type-conversion]
     user_count = int(
         session.scalar(
             select(func.count()).select_from(UserAccount).where(UserAccount.tenant_id == tid)
         )
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     active_user_count = int(
         session.scalar(
             select(func.count())
@@ -992,15 +1319,18 @@ def _compute_tenant_summary(session: SessionDep, tenant: Tenant) -> TenantSummar
         )
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     asset_count = int(
         session.scalar(select(func.count()).select_from(Asset).where(Asset.tenant_id == tid)) or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     inspection_count = int(
         session.scalar(
             select(func.count()).select_from(Inspection).where(Inspection.tenant_id == tid)
         )
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     anomaly_count = int(
         session.scalar(
             select(func.count())
@@ -1009,6 +1339,7 @@ def _compute_tenant_summary(session: SessionDep, tenant: Tenant) -> TenantSummar
         )
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     unresolved = int(
         session.scalar(
             select(func.count())
@@ -1021,6 +1352,7 @@ def _compute_tenant_summary(session: SessionDep, tenant: Tenant) -> TenantSummar
         )
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     review_count = int(
         session.scalar(
             select(func.count())
@@ -1030,6 +1362,7 @@ def _compute_tenant_summary(session: SessionDep, tenant: Tenant) -> TenantSummar
         )
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     open_workflows = int(
         session.scalar(
             select(func.count())
@@ -1041,14 +1374,17 @@ def _compute_tenant_summary(session: SessionDep, tenant: Tenant) -> TenantSummar
         )
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     dataset_count = int(
         session.scalar(select(func.count()).select_from(Dataset).where(Dataset.tenant_id == tid))
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     model_count = int(
         session.scalar(select(func.count()).select_from(AIModel).where(AIModel.tenant_id == tid))
         or 0
     )
+    # pyrefly: ignore[unnecessary-type-conversion]
     qm_count = int(
         session.scalar(
             select(func.count())
@@ -1154,20 +1490,6 @@ def admin_global_overview(
     )
 
 
-@router.get("/admin/users", response_model=list[UserRead])
-def admin_list_all_users(session: SessionDep, _principal: SuperAdminDep) -> list[UserRead]:
-    users = (
-        session.scalars(
-            select(UserAccount)
-            .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
-            .order_by(UserAccount.tenant_id.asc(), UserAccount.username.asc())
-        )
-        .unique()
-        .all()
-    )
-    return [_user_read(user) for user in users]
-
-
 @router.get("/admin/tenants/{tenant_id}/summary", response_model=TenantDrilldownRead)
 def admin_tenant_drilldown(
     tenant_id: str, session: SessionDep, principal: SuperAdminDep
@@ -1182,6 +1504,7 @@ def admin_tenant_drilldown(
         .where(Inspection.tenant_id == tenant_id)
         .group_by(Inspection.status)
     ).all()
+    # pyrefly: ignore[unnecessary-type-conversion]
     by_inspection_status = {str(st): int(cnt) for st, cnt in status_rows}
 
     review_rows = session.execute(
@@ -1190,6 +1513,7 @@ def admin_tenant_drilldown(
         .where(Inspection.tenant_id == tenant_id)
         .group_by(Review.disposition)
     ).all()
+    # pyrefly: ignore[unnecessary-type-conversion]
     reviews_by_disposition = {str(disp): int(cnt) for disp, cnt in review_rows}
 
     users = (

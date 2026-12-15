@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Building2, GlobeLock, Server, ShieldAlert } from 'lucide-react'
+import { Building2, GlobeLock, Server, ShieldAlert, UserPlus } from 'lucide-react'
 import { api } from '../api'
+import { ActionButton } from '../components/ui'
 import type {
   PlatformOverviewRecord,
   ServiceHealth,
@@ -10,9 +11,11 @@ import type {
 import { formatDate } from '../utils/format'
 
 export function SuperAdminControlPlanePage({
+  onOpenUserProvisioning,
   onNotice,
   onError,
 }: {
+  onOpenUserProvisioning?: () => void
   onNotice: (message: string) => void
   onError: (message: string) => void
 }) {
@@ -86,9 +89,17 @@ export function SuperAdminControlPlanePage({
             (Keycloak, PostgreSQL/SQLite, Redis, Mailpit SMTP, Gemini), and audit cross-tenant posture.
           </p>
         </div>
-        <div className="sod-warning-pill">
-          <ShieldAlert size={16} />
-          <span>SoD Guard: Super Admin barred from quality disposition & AI approval</span>
+        <div className="inline-actions">
+          {onOpenUserProvisioning && (
+            <ActionButton variant="primary" onClick={onOpenUserProvisioning}>
+              <UserPlus size={18} />
+              Create User &amp; Assign Role
+            </ActionButton>
+          )}
+          <div className="sod-warning-pill">
+            <ShieldAlert size={16} />
+            <span>SoD Guard: Super Admin barred from quality disposition &amp; AI approval</span>
+          </div>
         </div>
       </div>
 

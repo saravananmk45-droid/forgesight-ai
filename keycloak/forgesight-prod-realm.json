@@ -171,6 +171,23 @@
   ],
   "users": [
     {
+      "username": "saravananmk010@gmail.com",
+      "email": "saravananmk010@gmail.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Saravanan",
+      "lastName": "M K",
+      "attributes": {
+        "tenant_id": ["local-development"],
+        "plant_id": ["PLANT-01"],
+        "zone_ids": ["ZONE-STAMP-01", "ZONE-WELD-02"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Saravanan@123", "temporary": false }
+      ],
+      "realmRoles": ["platform_super_admin"]
+    },
+    {
       "username": "superadmin",
       "email": "superadmin@forgesight.local",
       "emailVerified": true,

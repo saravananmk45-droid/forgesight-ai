@@ -8,8 +8,6 @@ import json
 import logging
 import secrets
 import smtplib
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -17,6 +15,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Literal
 
+import httpx2
 from dotenv import dotenv_values
 from fastapi import HTTPException, status
 from sqlalchemy import select, update
@@ -25,6 +24,7 @@ from sqlalchemy.orm import Session
 from forgesight.config import Settings
 from forgesight.models import AuditEvent, OtpChallenge, OtpConfiguration, OtpLockout
 from forgesight.oidc import VerifiedOIDCClaims, map_keycloak_roles
+from forgesight.services.email_templates import build_otp_email_bodies
 
 logger = logging.getLogger(__name__)
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -54,25 +54,36 @@ def _resolve_backend_client_secret(settings: Settings) -> str:
 
 def _resolve_smtp_settings(settings: Settings) -> tuple[str, int, str, str, str, bool]:
     local_vals = _read_dev_keycloak_local(settings)
-    host = settings.keycloak_smtp_host.strip() or local_vals.get("KEYCLOAK_SMTP_HOST", "").strip()
-    port_raw = local_vals.get("KEYCLOAK_SMTP_PORT", "")
-    port = (
-        settings.keycloak_smtp_port
-        if settings.keycloak_smtp_host.strip()
-        else (int(port_raw) if port_raw.isdigit() else settings.keycloak_smtp_port)
-    )
-    user = settings.keycloak_smtp_user.strip() or local_vals.get("KEYCLOAK_SMTP_USER", "").strip()
-    from_addr = (
-        settings.keycloak_smtp_from.strip()
-        or local_vals.get("KEYCLOAK_SMTP_FROM", "").strip()
-        or user
-    )
+    if settings.keycloak_smtp_host.strip():
+        host = settings.keycloak_smtp_host.strip()
+        port = settings.keycloak_smtp_port
+        user = settings.keycloak_smtp_user.strip()
+        from_addr = settings.keycloak_smtp_from.strip() or user or "alerts@forgesight.local"
+        password = (
+            settings.keycloak_smtp_password.get_secret_value()
+            if settings.keycloak_smtp_password is not None
+            else ""
+        ).replace(" ", "")
+        return host, port, user, from_addr, password, settings.keycloak_smtp_use_tls
+
+    local_kc_host = local_vals.get("KEYCLOAK_SMTP_HOST", "").strip()
+    if local_kc_host:
+        port_raw = local_vals.get("KEYCLOAK_SMTP_PORT", "")
+        port = int(port_raw) if port_raw.isdigit() else settings.keycloak_smtp_port
+        user = local_vals.get("KEYCLOAK_SMTP_USER", "").strip()
+        from_addr = (
+            local_vals.get("KEYCLOAK_SMTP_FROM", "").strip() or user or "alerts@forgesight.local"
+        )
+        password = local_vals.get("KEYCLOAK_SMTP_PASSWORD", "").replace(" ", "")
+        return local_kc_host, port, user, from_addr, password, settings.keycloak_smtp_use_tls
+
+    host = settings.smtp_host.strip()
+    user = settings.smtp_user.strip()
+    from_addr = settings.smtp_from.strip() or user or "alerts@forgesight.local"
     password = (
-        settings.keycloak_smtp_password.get_secret_value()
-        if settings.keycloak_smtp_password is not None
-        else local_vals.get("KEYCLOAK_SMTP_PASSWORD", "")
+        settings.smtp_password.get_secret_value() if settings.smtp_password is not None else ""
     ).replace(" ", "")
-    return host, port, user, from_addr, password, settings.keycloak_smtp_use_tls
+    return host, settings.smtp_port, user, from_addr, password, settings.smtp_use_tls
 
 
 def mask_email(email: str) -> str:
@@ -132,49 +143,54 @@ def verify_credentials_with_keycloak(
 
     issuer = settings.keycloak_issuer_url.strip().rstrip("/")
     client_secret = _resolve_backend_client_secret(settings)
-    if not issuer or not client_secret:
+    if not issuer or not client_secret or not issuer.startswith(("https://", "http://")):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Keycloak confidential client authentication is not configured",
         )
 
     endpoint = f"{issuer}/forgesight-auth/verify-credentials"
-    payload = json.dumps({"email": email.strip().lower(), "password": password}).encode("utf-8")
-    req = urllib.request.Request(
-        endpoint,
-        data=payload,
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "X-ForgeSight-Client-Id": settings.keycloak_backend_client_id,
-            "X-ForgeSight-Client-Secret": client_secret,
-        },
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=8.0) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raw_err = exc.read().decode("utf-8", errors="replace")
-        detail = "Authentication failed"
-        try:
-            parsed_err = json.loads(raw_err)
-            if isinstance(parsed_err, dict) and isinstance(parsed_err.get("detail"), str):
-                detail = parsed_err["detail"]
-        except json.JSONDecodeError:
-            pass
-        if exc.code in {401, 403, 423}:
-            raise HTTPException(status_code=exc.code, detail=detail) from exc
-        logger.warning("Keycloak SPI returned HTTP %s", exc.code)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Identity provider verification service is temporarily unavailable",
-        ) from exc
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
+        resp = httpx2.post(
+            endpoint,
+            json={"email": email.strip().lower(), "password": password},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-ForgeSight-Client-Id": settings.keycloak_backend_client_id,
+                "X-ForgeSight-Client-Secret": client_secret,
+            },
+            timeout=8.0,
+        )
+    except (httpx2.HTTPError, OSError, ValueError) as exc:
         logger.warning("Keycloak SPI call failed: %s", exc.__class__.__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Identity provider is temporarily unavailable",
+        ) from exc
+
+    if resp.status_code >= 400:
+        detail = "Authentication failed"
+        try:
+            parsed_err = resp.json()
+            if isinstance(parsed_err, dict) and isinstance(parsed_err.get("detail"), str):
+                detail = parsed_err["detail"]
+        except ValueError:
+            pass
+        if resp.status_code in {401, 403, 423}:
+            raise HTTPException(status_code=resp.status_code, detail=detail)
+        logger.warning("Keycloak SPI returned HTTP %s", resp.status_code)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Identity provider verification service is temporarily unavailable",
+        )
+
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Identity provider returned an invalid verification payload",
         ) from exc
 
     if not isinstance(body, dict) or not isinstance(body.get("sub"), str):
@@ -227,39 +243,42 @@ def send_otp_email(
     login_scope: Literal["workspace", "admin", "unified"],
     settings: Settings,
     sender_override: Callable[[str, str, int, str], None] | None = None,
+    request_ip: str = "127.0.0.1",
+    allow_dev_console_fallback: bool = False,
 ) -> None:
     if sender_override is not None:
         sender_override(to_email, otp_code, expiry_seconds, login_scope)
         return
 
     host, port, user, from_addr, password, use_tls = _resolve_smtp_settings(settings)
-    if not host or not user or not password:
+    expiry_minutes = max(1, round(expiry_seconds / 60))
+    subject, plain_body, html_body = build_otp_email_bodies(
+        otp_code=otp_code,
+        recipient_email=to_email,
+        expiry_minutes=expiry_minutes,
+        request_ip=request_ip,
+    )
+
+    if not host or (not allow_dev_console_fallback and (not user or not password)):
+        if allow_dev_console_fallback and settings.app_env != "production":
+            logger.warning(
+                "[FORGESIGHT LOCAL DEV OTP] Recipient=%s Code=%s ValidFor=%smin (no SMTP)",
+                to_email,
+                otp_code,
+                expiry_minutes,
+            )
+            return
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Email OTP delivery service is not configured",
         )
 
-    expiry_minutes = max(1, round(expiry_seconds / 60))
-    portal_label = "Super Admin Portal" if login_scope == "admin" else "Security"
     msg = EmailMessage()
-    msg["Subject"] = f"ForgeSight AI {portal_label} Verification Code"
+    msg["Subject"] = subject
     msg["From"] = f"ForgeSight AI <{from_addr}>"
     msg["To"] = to_email
-    msg.set_content(
-        "\n".join(
-            [
-                f"Your ForgeSight AI {portal_label} verification code is:",
-                "",
-                f"    {otp_code}",
-                "",
-                f"This code expires in {expiry_minutes} minute(s) and can only be used once.",
-                (
-                    "If you did not attempt to sign in, ignore this message "
-                    "or contact your administrator."
-                ),
-            ]
-        )
-    )
+    msg.set_content(plain_body)
+    msg.add_alternative(html_body, subtype="html")
 
     try:
         with smtplib.SMTP(host, port, timeout=15) as server:
@@ -267,9 +286,19 @@ def send_otp_email(
             if use_tls:
                 server.starttls()
                 server.ehlo()
-            server.login(user, password)
+            if user and password:
+                server.login(user, password)
             server.send_message(msg)
     except (OSError, smtplib.SMTPException) as exc:
+        if allow_dev_console_fallback and settings.app_env != "production":
+            logger.warning(
+                "[FORGESIGHT LOCAL DEV OTP] SMTP unavailable (%s); Recipient=%s Code=%s (%smin)",
+                exc.__class__.__name__,
+                to_email,
+                otp_code,
+                expiry_minutes,
+            )
+            return
         logger.warning("Failed delivering OTP email via SMTP: %s", exc.__class__.__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -314,6 +343,8 @@ def issue_email_otp_challenge(
     login_scope: Literal["workspace", "admin", "unified"],
     settings: Settings,
     sender_override: Callable[[str, str, int, str], None] | None = None,
+    request_ip: str = "127.0.0.1",
+    allow_dev_console_fallback: bool = False,
 ) -> tuple[OtpChallenge, OtpConfiguration]:
     now = datetime.now(UTC)
     config = get_or_create_otp_config(session)
@@ -392,6 +423,8 @@ def issue_email_otp_challenge(
         login_scope=login_scope,
         settings=settings,
         sender_override=sender_override,
+        request_ip=request_ip,
+        allow_dev_console_fallback=allow_dev_console_fallback,
     )
     return challenge, config
 
@@ -403,6 +436,8 @@ def resend_email_otp_challenge(
     login_scope: Literal["workspace", "admin", "unified"],
     settings: Settings,
     sender_override: Callable[[str, str, int, str], None] | None = None,
+    request_ip: str = "127.0.0.1",
+    allow_dev_console_fallback: bool = False,
 ) -> tuple[OtpChallenge, OtpConfiguration]:
     now = datetime.now(UTC)
     prior = session.get(OtpChallenge, challenge_id)
@@ -492,6 +527,8 @@ def resend_email_otp_challenge(
         login_scope=login_scope,
         settings=settings,
         sender_override=sender_override,
+        request_ip=request_ip,
+        allow_dev_console_fallback=allow_dev_console_fallback,
     )
     return new_challenge, config
 
@@ -608,3 +645,100 @@ def verify_email_otp_challenge(
         jti=None,
         expires_at=now + timedelta(hours=8),
     )
+
+
+def issue_passwordless_otp_for_account(
+    session: Session,
+    *,
+    keycloak_sub: str,
+    email: str,
+    username: str,
+    display_name: str,
+    tenant_id: str,
+    roles: tuple[str, ...],
+    settings: Settings,
+    sender_override: Callable[[str, str, int, str], None] | None = None,
+    request_ip: str = "127.0.0.1",
+) -> tuple[OtpChallenge, OtpConfiguration]:
+    """Issue a 6-digit passwordless OTP for a provisioned user account."""
+    now = datetime.now(UTC)
+    config = get_or_create_otp_config(session)
+    normalized_email = email.strip().lower()
+    ensure_account_not_otp_locked(session, email=normalized_email, config=config, now=now)
+
+    active_prior = session.scalar(
+        select(OtpChallenge)
+        .where(
+            OtpChallenge.email == normalized_email,
+            OtpChallenge.login_scope == "unified",
+            OtpChallenge.consumed_at.is_(None),
+            OtpChallenge.invalidated_at.is_(None),
+            OtpChallenge.expires_at > now,
+        )
+        .order_by(OtpChallenge.created_at.desc())
+    )
+    if active_prior is not None:
+        resend_at = _as_utc(active_prior.resend_available_at)
+        if now < resend_at:
+            wait_sec = max(1, int((resend_at - now).total_seconds()))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Please wait {wait_sec} second(s) before requesting "
+                    f"another verification code."
+                ),
+                headers={"Retry-After": str(wait_sec)},
+            )
+
+    session.execute(
+        update(OtpChallenge)
+        .where(
+            OtpChallenge.email == normalized_email,
+            OtpChallenge.login_scope == "unified",
+            OtpChallenge.consumed_at.is_(None),
+            OtpChallenge.invalidated_at.is_(None),
+        )
+        .values(invalidated_at=now)
+    )
+
+    otp_code = f"{secrets.randbelow(1_000_000):06d}"
+    otp_salt = secrets.token_hex(16)
+    challenge = OtpChallenge(
+        keycloak_sub=keycloak_sub,
+        email=normalized_email,
+        username=username,
+        display_name=display_name,
+        tenant_id=tenant_id,
+        roles_json=json.dumps(list(roles)),
+        login_scope="unified",
+        otp_salt=otp_salt,
+        otp_hash="",
+        max_attempts=config.max_verification_attempts,
+        attempts_used=0,
+        expires_at=now + timedelta(seconds=config.otp_expiry_seconds),
+        resend_available_at=now + timedelta(seconds=config.resend_cooldown_seconds),
+        created_at=now,
+    )
+    session.add(challenge)
+    session.flush()
+    challenge.otp_hash = _otp_digest(
+        challenge_id=challenge.id,
+        keycloak_sub=keycloak_sub,
+        otp_salt=otp_salt,
+        otp_code=otp_code,
+        settings=settings,
+    )
+    session.flush()
+
+    send_otp_email(
+        to_email=normalized_email,
+        otp_code=otp_code,
+        expiry_seconds=config.otp_expiry_seconds,
+        login_scope="unified",
+        settings=settings,
+        sender_override=sender_override,
+        request_ip=request_ip,
+        allow_dev_console_fallback=(settings.app_env != "production"),
+    )
+    return challenge, config
+

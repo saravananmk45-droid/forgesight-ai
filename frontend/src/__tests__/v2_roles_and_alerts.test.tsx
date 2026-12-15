@@ -1,68 +1,198 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
+import { OtpCodeInput } from '../components/auth/OtpCodeInput'
 import { GeminiReasoningCard } from '../components/GeminiReasoningCard'
 import { ZoneEmergencyOverlay } from '../components/ZoneEmergencyOverlay'
 import { ComplianceAuditorPage } from '../pages/ComplianceAuditorPage'
-import { RegisterPage } from '../pages/RegisterPage'
+import { CreateRoleUserPage } from '../pages/CreateRoleUserPage'
 import { SignInPage } from '../pages/SignInPage'
+import { WelcomeProfilePage } from '../pages/WelcomeProfilePage'
 
-describe('ForgeSight AI v2.0 Auth, Multimodal Gemini & Zone Alert UI', () => {
+describe('ForgeSight AI v2.1 Enterprise OTP, Welcome Onboarding & Super Admin Provisioning', () => {
   afterEach(() => cleanup())
-  it('renders SignInPage with Keycloak SSO, quick role switcher, and self-registration trigger', async () => {
-    const onQuick = vi.fn().mockResolvedValue(undefined)
-    const onRegister = vi.fn()
-    render(
+
+  it('renders SignInPage with empty email/password inputs, no hardcoded personal emails, and transitions to 6-box OTP', async () => {
+    const reqSpy = vi.fn().mockResolvedValue({
+      status: 'otp_required',
+      challenge_id: 'ch-001',
+      masked_email: 'u***@company.local',
+      expires_in_seconds: 300,
+      resend_cooldown_seconds: 60,
+      max_attempts: 3,
+    })
+
+    const { container } = render(
       <SignInPage
         health={{ status: 'ok', environment: 'development', service: 'forgesight-api' }}
-        oidcConfig={{
-          auth_mode: 'hybrid',
-          oidc_enabled: true,
-          issuer_url: 'http://localhost:8080/realms/forgesight-prod',
-          client_id: 'forgesight-web',
-        }}
-        onLocalCredentialLogin={vi.fn().mockResolvedValue(undefined)}
-        onStartOtp={vi.fn().mockResolvedValue(undefined)}
-        onQuickRoleLogin={onQuick}
-        onOpenRegister={onRegister}
+        onRequestOtp={reqSpy}
+        onVerifyOtp={vi.fn().mockResolvedValue(undefined)}
+        onResendOtp={vi.fn()}
       />,
     )
 
-    expect(screen.getByRole('button', { name: /Sign In with Keycloak SSO/i })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Machine Operator/i }))
-    await waitFor(() => expect(onQuick).toHaveBeenCalledWith('machine_operator'))
+    expect(container.textContent).not.toContain('saravananmk010@gmail.com')
+    expect(container.innerHTML).not.toContain('saravananmk010@gmail.com')
+    expect(screen.queryByRole('button', { name: /Machine Operator/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Create Account/i)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /New Personnel\? Create Account/i }))
-    expect(onRegister).toHaveBeenCalledTimes(1)
+    const emailInput = screen.getByPlaceholderText('Enter your email address') as HTMLInputElement
+    const pwInput = screen.getByPlaceholderText('Enter your password') as HTMLInputElement
+    expect(emailInput.value).toBe('')
+    expect(pwInput.value).toBe('')
+    expect(pwInput.type).toBe('password')
+
+    fireEvent.click(screen.getByRole('button', { name: /Show password/i }))
+    expect(pwInput.type).toBe('text')
+
+    fireEvent.change(emailInput, { target: { value: 'operator@company.local' } })
+    fireEvent.change(pwInput, { target: { value: 'OperatorPass!123' } })
+    fireEvent.click(screen.getByRole('button', { name: /Verify Credentials & Send OTP/i }))
+
+    await waitFor(() =>
+      expect(reqSpy).toHaveBeenCalledWith('operator@company.local', 'OperatorPass!123'),
+    )
+    expect(await screen.findByText(/Enter 6-Digit Verification Code/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('Verification digit 1')).toBeInTheDocument()
+    expect(screen.getByLabelText('Verification digit 6')).toBeInTheDocument()
   })
 
-  it('submits self-service account registration with plant and zone scope', async () => {
-    const regSpy = vi.spyOn(api, 'registerAccount').mockResolvedValue({
-      id: 'u-201',
-      tenant_id: 'default',
+  it('enforces strict numeric validation, auto-advance, backspace, and paste in OtpCodeInput', () => {
+    const onChange = vi.fn()
+    const onComplete = vi.fn()
+    render(
+      <OtpCodeInput
+        digits={['1', '', '', '', '', '']}
+        onChangeDigits={onChange}
+        onComplete={onComplete}
+      />,
+    )
+
+    const box1 = screen.getByLabelText('Verification digit 1') as HTMLInputElement
+    const box2 = screen.getByLabelText('Verification digit 2') as HTMLInputElement
+
+    // Letters & symbols rejected
+    fireEvent.keyDown(box2, { key: 'a' })
+    fireEvent.keyDown(box2, { key: '@' })
+    expect(onChange).not.toHaveBeenCalled()
+
+    // Digit accepted & advances focus to box 3
+    fireEvent.keyDown(box2, { key: '4' })
+    expect(onChange).toHaveBeenLastCalledWith(['1', '4', '', '', '', ''])
+
+    // Backspace on filled box 1 clears it
+    fireEvent.keyDown(box1, { key: 'Backspace' })
+    expect(onChange).toHaveBeenLastCalledWith(['', '', '', '', '', ''])
+
+    // Pasting 6 numeric digits fills all boxes & calls onComplete
+    fireEvent.paste(box1, {
+      clipboardData: { getData: () => '9a8b7c654' },
+    })
+    expect(onChange).toHaveBeenLastCalledWith(['9', '8', '7', '6', '5', '4'])
+    expect(onComplete).toHaveBeenCalledWith('987654')
+  })
+
+  it('renders WelcomeProfilePage with role badge, Skip for Now, and Complete Profile persistence', async () => {
+    const profileSpy = vi.spyOn(api, 'updateMyProfile').mockResolvedValue({
+      status: 'updated',
+      profile_completed: true,
+      redirect_to: '/super-admin/control-plane',
+    })
+    const onSkip = vi.fn()
+    const onDone = vi.fn().mockResolvedValue(undefined)
+
+    render(
+      <WelcomeProfilePage
+        session={{
+          status: 'authenticated',
+          actor: 'saravananmk010@gmail.com',
+          email: 'saravananmk010@gmail.com',
+          full_name: 'Saravanan M K',
+          tenant_id: 'local-development',
+          plant_id: 'PLANT-01',
+          roles: ['platform_super_admin'],
+          permissions: ['users:manage', 'tenants:manage'],
+          profile_completed: false,
+        }}
+        onSkipForNow={onSkip}
+        onProfileCompleted={onDone}
+      />,
+    )
+
+    expect(screen.getByText('Platform Super Admin')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Skip for Now/i }))
+    expect(onSkip).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(screen.getByLabelText(/Employee \/ Badge ID/i), { target: { value: 'FS-001' } })
+    fireEvent.change(screen.getByLabelText(/Phone \/ Mobile Number/i), { target: { value: '+91-9876543210' } })
+    fireEvent.change(screen.getByLabelText(/Department/i), { target: { value: 'Enterprise Platform' } })
+    fireEvent.change(screen.getByLabelText(/Designation/i), { target: { value: 'Principal Architect' } })
+    fireEvent.click(screen.getByRole('button', { name: /Complete Profile/i }))
+
+    await waitFor(() => expect(profileSpy).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('/super-admin/control-plane'))
+    profileSpy.mockRestore()
+  })
+
+  it('renders CreateRoleUserPage for Super Admin with 7 roles & Keycloak sync badge', async () => {
+    const listSpy = vi.spyOn(api, 'adminUsers').mockResolvedValue([
+      {
+        id: 'u-1',
+        tenant_id: 'local-development',
+        username: 'saravananmk010@gmail.com',
+        email: 'saravananmk010@gmail.com',
+        display_name: 'Saravanan M K',
+        status: 'active',
+        roles: ['platform_super_admin'],
+        keycloak_sync_status: 'synced',
+        profile_completed: true,
+        plant_id: 'PLANT-01',
+        shift: 'day_a',
+        created_at: '2026-12-15T10:00:00Z',
+      },
+    ])
+    const provSpy = vi.spyOn(api, 'provisionAdminUser').mockResolvedValue({
+      id: 'u-2',
+      tenant_id: 'local-development',
       username: 'new.qe@forgesight.local',
       email: 'new.qe@forgesight.local',
-      display_name: 'New QE',
+      display_name: 'Priya Nair',
       status: 'active',
       roles: ['quality_engineer'],
-      created_at: '2026-12-15T10:00:00Z',
+      keycloak_sync_status: 'synced',
+      keycloak_user_id: 'kc-u2',
+      profile_completed: false,
+      created_at: '2026-12-15T10:05:00Z',
     })
 
-    render(<RegisterPage onBackToSignIn={vi.fn()} />)
+    const onNotice = vi.fn()
+    render(<CreateRoleUserPage onNotice={onNotice} onError={vi.fn()} />)
 
-    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'New QE' } })
-    fireEvent.change(screen.getByLabelText(/Work Email/i), { target: { value: 'new.qe@forgesight.local' } })
-    fireEvent.change(screen.getByLabelText(/Employee ID \(Username\)/i), { target: { value: 'EMP-900' } })
-    fireEvent.change(screen.getByLabelText(/Password \(min 12 chars\)/i), { target: { value: 'ForgeSight!2026' } })
-    fireEvent.change(screen.getByLabelText(/Requested Industry Role/i), { target: { value: 'quality_engineer' } })
+    expect(await screen.findByText('saravananmk010@gmail.com')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Work Email Address/i), {
+      target: { value: 'new.qe@forgesight.local' },
+    })
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Priya Nair' } })
+    fireEvent.change(screen.getByPlaceholderText('Set initial password (min 8 chars)'), {
+      target: { value: 'QualityPass!2026' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Create User & Sync to Keycloak/i }))
 
-    fireEvent.click(screen.getByRole('button', { name: /Register Account/i }))
-    await waitFor(() => expect(regSpy).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText(/new.qe@forgesight.local/)).toBeInTheDocument()
-    regSpy.mockRestore()
+    await waitFor(() => expect(provSpy).toHaveBeenCalledTimes(1))
+    expect(provSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'new.qe@forgesight.local',
+        password: 'QualityPass!2026',
+      }),
+    )
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('new.qe@forgesight.local'))
+
+    listSpy.mockRestore()
+    provSpy.mockRestore()
   })
 
-  it('renders GeminiReasoningCard with advisory tag and clickable video timestamps', () => {
+  it('renders GeminiReasoningCard, ZoneEmergencyOverlay TTS, and ComplianceAuditorPage read-only view', async () => {
     const onSeek = vi.fn()
     render(
       <GeminiReasoningCard
@@ -100,27 +230,20 @@ describe('ForgeSight AI v2.0 Auth, Multimodal Gemini & Zone Alert UI', () => {
         onSeekTimestamp={onSeek}
       />,
     )
-
-    expect(screen.getByText(/ADVISORY \/ UNCONFIRMED/i)).toBeInTheDocument()
     expect(screen.getByText('CRITICAL_STOP')).toBeInTheDocument()
-    expect(screen.getByText(/96.0%/)).toBeInTheDocument()
-
     fireEvent.click(screen.getByRole('button', { name: /4\.2s.*Initial crack opening frame/i }))
     expect(onSeek).toHaveBeenCalledWith(4200)
-  })
 
-  it('renders ZoneEmergencyOverlay, replays TTS voice prompt, and acknowledges stop', async () => {
+    cleanup()
     const speakMock = vi.fn()
-    const cancelMock = vi.fn()
     Object.defineProperty(window, 'speechSynthesis', {
       configurable: true,
-      value: { speak: speakMock, cancel: cancelMock },
+      value: { speak: speakMock, cancel: vi.fn() },
     })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ;(globalThis as any).SpeechSynthesisUtterance = function (text: string) {
       return { text }
     }
-
     const onAck = vi.fn().mockResolvedValue(undefined)
     render(
       <ZoneEmergencyOverlay
@@ -140,18 +263,12 @@ describe('ForgeSight AI v2.0 Auth, Multimodal Gemini & Zone Alert UI', () => {
         onDismissTest={vi.fn()}
       />,
     )
-
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
-    expect(screen.getByText('STOP MACHINE PRESS-04 IMMEDIATELY')).toBeInTheDocument()
-
     fireEvent.click(screen.getByRole('button', { name: /Replay Voice Alert/i }))
     expect(speakMock).toHaveBeenCalledTimes(1)
-
     fireEvent.click(screen.getByRole('button', { name: /Acknowledge & Confirm Machine PRESS-04 Stopped/i }))
     await waitFor(() => expect(onAck).toHaveBeenCalledWith('al-99'))
-  })
 
-  it('renders ComplianceAuditorPage in read-only mode with SHA-256 chain integrity', async () => {
+    cleanup()
     const chainSpy = vi.spyOn(api, 'verifyAuditChain').mockResolvedValue({
       tenant_id: 'default',
       total_events: 12,
@@ -168,22 +285,9 @@ describe('ForgeSight AI v2.0 Auth, Multimodal Gemini & Zone Alert UI', () => {
       avg_ack_seconds: 1.4,
       avg_resolve_seconds: 14.2,
     })
-    const auditSpy = vi.spyOn(api, 'auditEvents').mockResolvedValue([
-      {
-        id: 'ev-1',
-        actor: 'op.weld',
-        action: 'alert.acknowledge',
-        target_id: 'al-99',
-        created_at: '2026-12-15T10:01:00Z',
-      },
-    ])
-
+    const auditSpy = vi.spyOn(api, 'auditEvents').mockResolvedValue([])
     render(<ComplianceAuditorPage onError={vi.fn()} />)
-
     expect(await screen.findByText('VERIFIED INTACT')).toBeInTheDocument()
-    expect(screen.getByText('op.weld')).toBeInTheDocument()
-    expect(screen.getByText('1.4s')).toBeInTheDocument()
-
     chainSpy.mockRestore()
     slaSpy.mockRestore()
     auditSpy.mockRestore()

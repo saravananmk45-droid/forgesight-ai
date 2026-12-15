@@ -59,6 +59,7 @@ from forgesight.models import (
 )
 from forgesight.oidc import JWKSCache
 from forgesight.routers import (
+    admin_users,
     alerts,
     assets,
     auth,
@@ -70,6 +71,7 @@ from forgesight.routers import (
     workflows,
 )
 from forgesight.security import CSRF_COOKIE_NAME, LoginRateLimiter
+from forgesight.services.bootstrap_seed import seed_root_super_admin
 
 # Register all ORM table definitions on Base.metadata.
 REGISTERED_MODELS: tuple[type[Base], ...] = (
@@ -125,15 +127,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     bind = session_factory.kw["bind"]
     if settings.auto_create_schema:
         Base.metadata.create_all(bind=bind)
-    else:
-        try:
-            inspector = inspect(bind)
-            if not inspector.has_table("assets"):
-                logger.warning(
-                    "Database schema is not initialized; run 'alembic upgrade head' before traffic"
-                )
-        except SQLAlchemyError:
-            logger.warning("Could not inspect database schema during startup")
+    try:
+        inspector = inspect(bind)
+        if not inspector.has_table("assets"):
+            logger.warning(
+                "Database schema is not initialized; run 'alembic upgrade head' before traffic"
+            )
+        elif inspector.has_table("user_accounts") and inspector.has_table("tenants"):
+            with session_factory.begin() as seed_session:
+                seed_root_super_admin(seed_session, settings)
+    except SQLAlchemyError:
+        logger.warning("Could not inspect or seed database schema during startup")
     app.state.session_factory = session_factory
     app.state.model = BaselineModel(settings.model_path)
     yield
@@ -162,6 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api_router = APIRouter(prefix="/api/v1")
     api_router.include_router(auth.router)
+    api_router.include_router(admin_users.router)
     api_router.include_router(assets.router)
     api_router.include_router(streams.router)
     api_router.include_router(alerts.router)
@@ -197,7 +202,61 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "503": "Authentication state could not be persisted",
             },
             ("/api/v1/auth/register", "post"): {
+                "403": "Public self-registration is disabled in OTP/Keycloak mode",
                 "409": "Employee ID or work email already exists",
+            },
+            ("/api/v1/auth/otp/request", "post"): {
+                "401": "Invalid email or password",
+                "422": "Invalid work email or password payload",
+                "423": "Account locked due to failed attempts",
+                "429": "Resend cooldown or rate limit active",
+                "503": "SMTP delivery unavailable in production",
+            },
+            ("/api/v1/auth/login-otp/request", "post"): {
+                "401": "Invalid email or password",
+                "422": "Invalid work email or password payload",
+                "423": "Account locked due to failed attempts",
+                "429": "Resend cooldown or rate limit active",
+                "503": "SMTP delivery unavailable in production",
+            },
+            ("/api/v1/auth/otp/resend", "post"): {
+                "400": "Verification challenge replaced or invalidated",
+                "401": "No active verification challenge found",
+                "404": "Verification challenge not found",
+                "423": "Account locked",
+                "429": "Resend cooldown active",
+                "503": "SMTP delivery unavailable in production",
+            },
+            ("/api/v1/auth/login-otp/resend", "post"): {
+                "400": "Verification challenge replaced or invalidated",
+                "401": "No active verification challenge found",
+                "404": "Verification challenge not found",
+                "423": "Account locked",
+                "429": "Resend cooldown active",
+                "503": "SMTP delivery unavailable in production",
+            },
+            ("/api/v1/auth/otp/verify", "post"): {
+                "401": "Incorrect, expired, or consumed OTP code",
+                "403": "Account no longer provisioned",
+                "422": "OTP must be 6 digits",
+                "423": "Account locked after max failed attempts",
+            },
+            ("/api/v1/auth/login-otp/verify", "post"): {
+                "401": "Incorrect, expired, or consumed OTP code",
+                "403": "Account no longer provisioned",
+                "422": "OTP must be 6 digits",
+                "423": "Account locked after max failed attempts",
+            },
+            ("/api/v1/users/me/profile", "patch"): {
+                "404": "Provisioned user profile could not be resolved",
+                "422": "Invalid profile fields",
+            },
+            ("/api/v1/admin/users", "post"): {
+                "409": "User with email already exists in tenant",
+                "422": "Unsupported role or validation error",
+            },
+            ("/api/v1/admin/users/{user_id}/sync-keycloak", "post"): {
+                "404": "User not found",
             },
             ("/api/v1/auth/oidc/session", "post"): {
                 "401": "Bearer token is missing, invalid, expired, or revoked",

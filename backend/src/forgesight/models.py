@@ -94,6 +94,16 @@ class UserAccount(Base):
     email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    employee_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    phone_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    department: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    designation: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    plant_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    zone_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    shift: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    profile_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    keycloak_user_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    keycloak_sync_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
     )

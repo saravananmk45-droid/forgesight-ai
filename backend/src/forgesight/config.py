@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     keycloak_client_id: str = "forgesight-frontend"
     keycloak_backend_client_id: str = "forgesight-backend"
     keycloak_client_secret: SecretStr | None = None
+    keycloak_admin_base_url: str = ""
+    keycloak_realm: str = "forgesight-prod"
+    keycloak_admin_username: str = "admin"
+    keycloak_admin_password: SecretStr | None = None
     keycloak_smtp_host: str = ""
     keycloak_smtp_port: int = Field(default=587, ge=1, le=65535)
     keycloak_smtp_user: str = ""
@@ -161,7 +165,15 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> list[str]:
-        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+        origins: list[str] = []
+        for raw in self.allowed_origins.split(","):
+            origin = raw.strip()
+            if not origin:
+                continue
+            if self.app_env == "development" and origin.startswith("//"):
+                origin = f"http:{origin}"
+            origins.append(origin)
+        return origins
 
 
 @lru_cache

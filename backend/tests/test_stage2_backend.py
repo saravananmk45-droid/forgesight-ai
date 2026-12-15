@@ -107,7 +107,7 @@ def test_user_admin_status_revocation_and_tenant_governance(s2_client: TestClien
 
     listed = s2_client.get("/api/v1/users")
     assert listed.status_code == 200
-    assert len(listed.json()) == 1
+    assert any(u["username"] == "qe.alice" for u in listed.json())
 
     # Duplicate username blocked
     dup_resp = s2_client.post(

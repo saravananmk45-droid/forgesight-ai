@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  UserPlus,
   Users,
   Wrench,
   X,
@@ -37,6 +38,7 @@ import { useZoneAlerts } from './hooks/useZoneAlerts'
 import { AdminView } from './pages/AdminView'
 import { AssetsView } from './pages/AssetsView'
 import { ComplianceAuditorPage } from './pages/ComplianceAuditorPage'
+import { CreateRoleUserPage } from './pages/CreateRoleUserPage'
 import { GovernanceView } from './pages/GovernanceView'
 import { IntelligenceView } from './pages/IntelligenceView'
 import { MaintenanceReliabilityPage } from './pages/MaintenanceReliabilityPage'
@@ -45,12 +47,12 @@ import { OperatorHmiPage } from './pages/OperatorHmiPage'
 import { OtpConfigView } from './pages/OtpConfigView'
 import { PlantAdminPage } from './pages/PlantAdminPage'
 import { QualityWorkbenchPage } from './pages/QualityWorkbenchPage'
-import { RegisterPage } from './pages/RegisterPage'
 import { ReportsView } from './pages/ReportsView'
 import { SignInHelpView } from './pages/SignInHelpView'
 import { SignInPage } from './pages/SignInPage'
 import { SuperAdminControlPlanePage } from './pages/SuperAdminControlPlanePage'
 import { VerifyOtpPage } from './pages/VerifyOtpPage'
+import { WelcomeProfilePage } from './pages/WelcomeProfilePage'
 import { WorkflowsView } from './pages/WorkflowsView'
 import type {
   Asset,
@@ -63,11 +65,13 @@ import type {
   ProcessMeasurementAssociation,
   ReviewRecord,
   ServiceHealth,
+  SessionInfo,
   ZoneWsAlertPayload,
 } from './types'
 import { hasAnyPermission } from './utils/format'
 
 type View =
+  | 'welcome'
   | 'operator-hmi'
   | 'quality-workbench'
   | 'maintenance-reliability'
@@ -75,6 +79,7 @@ type View =
   | 'ml-studio'
   | 'compliance-ledger'
   | 'super-admin'
+  | 'create-role-user'
   | 'overview'
   | 'inspections'
   | 'assets'
@@ -106,54 +111,6 @@ const ROLE_ALIASES: Record<string, CanonicalRole> = {
   auditor: 'compliance_auditor',
 }
 
-const DEMO_PROFILE_BY_ROLE: Record<
-  CanonicalRole,
-  { username: string; full_name: string; email: string; employee_id: string }
-> = {
-  machine_operator: {
-    username: 'op.weld',
-    full_name: 'Aarav Patel',
-    email: 'operator@forgesight.local',
-    employee_id: 'EMP-OP-101',
-  },
-  quality_engineer: {
-    username: 'qe.lead',
-    full_name: 'Priya Nair',
-    email: 'qe@forgesight.local',
-    employee_id: 'EMP-QE-201',
-  },
-  maintenance_engineer: {
-    username: 'maint.lead',
-    full_name: 'Karthik Rao',
-    email: 'maint@forgesight.local',
-    employee_id: 'EMP-MAINT-301',
-  },
-  plant_admin: {
-    username: 'plant.admin',
-    full_name: 'Meera Iyer',
-    email: 'plantadmin@forgesight.local',
-    employee_id: 'EMP-PA-401',
-  },
-  ml_engineer: {
-    username: 'ml.eng',
-    full_name: 'Vikram Sen',
-    email: 'ml@forgesight.local',
-    employee_id: 'EMP-ML-501',
-  },
-  compliance_auditor: {
-    username: 'auditor.ro',
-    full_name: 'Ananya Das',
-    email: 'auditor@forgesight.local',
-    employee_id: 'EMP-AUD-601',
-  },
-  platform_super_admin: {
-    username: 'super.admin',
-    full_name: 'ForgeSight Super Admin',
-    email: 'superadmin@forgesight.local',
-    employee_id: 'EMP-SA-001',
-  },
-}
-
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/'
 }
@@ -169,7 +126,11 @@ function normalizeRoles(rawRoles: string[]): CanonicalRole[] {
 
 function isAdminPath(pathname: string): boolean {
   const normalized = normalizePath(pathname)
-  return normalized === '/admin' || normalized.startsWith('/admin/') || normalized === '/super-admin/control-plane'
+  return (
+    normalized === '/admin' ||
+    normalized.startsWith('/admin/') ||
+    normalized.startsWith('/super-admin/')
+  )
 }
 
 function isOtpPath(pathname: string): boolean {
@@ -182,16 +143,14 @@ function isHelpPath(pathname: string): boolean {
   return normalized === '/help/sign-in' || normalized === '/sign-in-help'
 }
 
-function isRegisterPath(pathname: string): boolean {
-  return normalizePath(pathname) === '/register'
-}
-
 function isCallbackPath(pathname: string): boolean {
   return normalizePath(pathname) === '/auth/callback'
 }
 
 function routeForView(view: View): string {
   switch (view) {
+    case 'welcome':
+      return '/welcome'
     case 'operator-hmi':
       return '/operator/hmi'
     case 'quality-workbench':
@@ -206,6 +165,8 @@ function routeForView(view: View): string {
       return '/audit/ledger'
     case 'super-admin':
       return '/super-admin/control-plane'
+    case 'create-role-user':
+      return '/super-admin/users'
     case 'admin':
       return '/admin'
     case 'otp-config':
@@ -231,6 +192,7 @@ function routeForView(view: View): string {
 
 function viewFromPath(pathname: string): View | null {
   const normalized = normalizePath(pathname)
+  if (normalized === '/welcome') return 'welcome'
   if (normalized === '/operator/hmi') return 'operator-hmi'
   if (normalized === '/quality/workbench') return 'quality-workbench'
   if (normalized === '/maintenance/reliability') return 'maintenance-reliability'
@@ -238,6 +200,7 @@ function viewFromPath(pathname: string): View | null {
   if (normalized === '/ml/studio') return 'ml-studio'
   if (normalized === '/audit/ledger') return 'compliance-ledger'
   if (normalized === '/super-admin/control-plane') return 'super-admin'
+  if (normalized === '/super-admin/users') return 'create-role-user'
   if (normalized === '/admin') return 'admin'
   if (normalized === '/admin/otp-config') return 'otp-config'
   if (normalized === '/overview') return 'overview'
@@ -279,12 +242,6 @@ export default function App() {
   const [routePath, setRoutePath] = useState<string>(() => window.location.pathname)
   const [pendingChallenge, setPendingChallenge] = useState<OtpChallengeStartResponse | null>(null)
   const [authError, setAuthError] = useState('')
-  const [oidcConfig, setOidcConfig] = useState<{
-    auth_mode: string
-    oidc_enabled: boolean
-    issuer_url: string | null
-    client_id: string | null
-  } | null>(null)
 
   const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname) ?? 'overview')
   const [assets, setAssets] = useState<Asset[]>([])
@@ -294,6 +251,8 @@ export default function App() {
   const [summary, setSummary] = useState<InspectionSummary | null>(null)
   const [health, setHealth] = useState<ServiceHealth | null>(null)
   const [actor, setActor] = useState('')
+  const [sessionData, setSessionData] = useState<SessionInfo | null>(null)
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false)
   const [tenantId, setTenantId] = useState('')
   const [plantId, setPlantId] = useState('PLANT-01')
   const [zoneIds, setZoneIds] = useState<string[]>([])
@@ -460,7 +419,6 @@ export default function App() {
     async function bootstrapAuth() {
       api.health().then(h => active && setHealth(h)).catch(() => active && setHealth(null))
       const oidc = await api.oidcConfig().catch(() => null)
-      if (active) setOidcConfig(oidc)
 
       try {
         if (isCallbackPath(window.location.pathname)) {
@@ -480,6 +438,7 @@ export default function App() {
         if (active) {
           const sessionRoles = session.roles ?? []
           const sessionPerms = session.permissions ?? []
+          setSessionData(session)
           setActor(session.actor)
           setTenantId(session.tenant_id)
           setPlantId(session.plant_id || 'PLANT-01')
@@ -488,13 +447,20 @@ export default function App() {
           setPermissions(sessionPerms)
           const landing = defaultDashboardView(sessionRoles, sessionPerms)
           const currentPathView = viewFromPath(window.location.pathname)
-          if (currentPathView === 'admin' || currentPathView === 'otp-config' || currentPathView === 'super-admin') {
+          if (session.profile_completed === false) {
+            navigateTo('/welcome', 'welcome', true)
+          } else if (
+            currentPathView === 'admin' ||
+            currentPathView === 'otp-config' ||
+            currentPathView === 'super-admin' ||
+            currentPathView === 'create-role-user'
+          ) {
             if (normalizeRoles(sessionRoles).includes('platform_super_admin')) {
               setView(currentPathView)
             } else {
               setView(landing)
             }
-          } else if (currentPathView) {
+          } else if (currentPathView && currentPathView !== 'welcome') {
             setView(currentPathView)
           } else {
             navigateTo(routeForView(landing), landing, true)
@@ -504,6 +470,7 @@ export default function App() {
       } catch (cause) {
         if (active) {
           setAuthenticated(false)
+          setSessionData(null)
           setRoles([])
           setPermissions([])
           if (isCallbackPath(window.location.pathname)) {
@@ -511,7 +478,6 @@ export default function App() {
             navigateTo('/login', undefined, true)
           } else if (
             !isHelpPath(window.location.pathname) &&
-            !isRegisterPath(window.location.pathname) &&
             !isOtpPath(window.location.pathname) &&
             normalizePath(window.location.pathname) !== '/login'
           ) {
@@ -698,10 +664,11 @@ export default function App() {
     }
   }
 
-  async function applySession() {
+  async function applySession(forceWelcome = false) {
     const session = await api.session()
     const sessionRoles = session.roles ?? []
     const sessionPerms = session.permissions ?? []
+    setSessionData(session)
     setActor(session.actor)
     setTenantId(session.tenant_id)
     setPlantId(session.plant_id || 'PLANT-01')
@@ -709,51 +676,32 @@ export default function App() {
     setRoles(sessionRoles)
     setPermissions(sessionPerms)
     setPendingChallenge(null)
-    const targetView = defaultDashboardView(sessionRoles, sessionPerms)
-    navigateTo(routeForView(targetView), targetView, true)
+    if (forceWelcome || (session.profile_completed === false && !onboardingDismissed)) {
+      navigateTo('/welcome', 'welcome', true)
+    } else {
+      const targetView = defaultDashboardView(sessionRoles, sessionPerms)
+      navigateTo(routeForView(targetView), targetView, true)
+    }
     setAuthenticated(true)
     setError('')
     setNotice('')
   }
 
-  async function handleLocalCredentialLogin(username: string, password: string) {
+  async function handleRequestPasswordlessOtp(workEmail: string, password: string) {
     setAuthError('')
-    await api.localLogin(username, password)
-    await applySession()
+    return api.requestEmailOtp(workEmail, password)
   }
 
-  async function handleQuickRoleLogin(role: CanonicalRole) {
+  async function handleResendPasswordlessOtp(challengeId: string) {
     setAuthError('')
-    const profile = DEMO_PROFILE_BY_ROLE[role]
-    const demoPass = 'ForgeSight!2026'
-    try {
-      await api.localLogin(profile.username, demoPass)
-    } catch {
-      if (role === 'platform_super_admin') {
-        throw new Error(
-          'Super Admin local demo login requires Keycloak SSO (super.admin / ForgeSight!2026) or bootstrapped credentials.',
-        )
-      }
-      await api.registerAccount({
-        full_name: profile.full_name,
-        email: profile.email,
-        employee_id: profile.employee_id,
-        password: demoPass,
-        requested_role: role,
-        plant_id: 'PLANT-01',
-        zone_ids: ['ZONE-STAMP-01', 'ZONE-WELD-02'],
-        shift: 'day_a',
-      })
-      await api.localLogin(profile.username, demoPass)
-    }
-    await applySession()
+    return api.resendPasswordlessOtp(challengeId)
   }
 
-  async function handleStartOtp(email: string, password: string) {
+  async function handleVerifyPasswordlessOtp(challengeId: string, otpCode: string, workEmail: string) {
     setAuthError('')
-    const challenge = await api.startEmailOtpLogin(email, password, 'unified')
-    setPendingChallenge(challenge)
-    navigateTo('/verify-otp')
+    const res = await api.verifyPasswordlessOtp(challengeId, otpCode, workEmail)
+    setOnboardingDismissed(false)
+    await applySession(!res.profile_completed)
   }
 
   async function handleResendOtp(challengeId: string) {
@@ -772,6 +720,8 @@ export default function App() {
   async function handleLogout() {
     await api.logout().catch(() => undefined)
     setAuthenticated(false)
+    setSessionData(null)
+    setOnboardingDismissed(false)
     setPendingChallenge(null)
     setSelected(null)
     setLocalOverlay(null)
@@ -963,6 +913,7 @@ export default function App() {
   const canWorkspaceUsers = !isSuperAdmin && permissions.includes('users:manage')
 
   const viewTitle: Record<View, string> = {
+    welcome: 'Welcome & Profile Onboarding',
     'operator-hmi': 'Operator Zone HMI',
     'quality-workbench': 'Quality Workbench',
     'maintenance-reliability': 'Maintenance & Reliability',
@@ -970,6 +921,7 @@ export default function App() {
     'ml-studio': 'ML Studio',
     'compliance-ledger': 'Compliance & Audit Ledger',
     'super-admin': 'Platform Control Plane',
+    'create-role-user': 'Users & Role Provisioning',
     overview: 'Overview',
     inspections: 'Inspections',
     assets: 'Workstations',
@@ -983,6 +935,7 @@ export default function App() {
   }
 
   const routeViewMap: Record<View, boolean> = {
+    welcome: true,
     'operator-hmi': isOperator || isPlantAdmin || isQualityEng || canWriteInspections,
     'quality-workbench': isQualityEng || isPlantAdmin || permissions.includes('reviews:write'),
     'maintenance-reliability': isMaintEng || isPlantAdmin || permissions.includes('simulations:run'),
@@ -990,6 +943,7 @@ export default function App() {
     'ml-studio': isMlEng || permissions.includes('models:write'),
     'compliance-ledger': isAuditor || permissions.includes('audit:read'),
     'super-admin': isSuperAdmin,
+    'create-role-user': isSuperAdmin,
     overview: canOverview,
     inspections: canInspections,
     assets: canAssets,
@@ -1015,9 +969,6 @@ export default function App() {
   }
 
   if (!authenticated) {
-    if (isRegisterPath(routePath)) {
-      return <RegisterPage onBackToSignIn={() => navigateTo('/login')} />
-    }
     if (isHelpPath(routePath)) {
       return <SignInHelpView onBackToSignIn={() => navigateTo('/login')} />
     }
@@ -1038,12 +989,31 @@ export default function App() {
     return (
       <SignInPage
         health={health}
-        oidcConfig={oidcConfig}
         initialError={authError}
-        onLocalCredentialLogin={handleLocalCredentialLogin}
-        onStartOtp={handleStartOtp}
-        onQuickRoleLogin={handleQuickRoleLogin}
-        onOpenRegister={() => navigateTo('/register')}
+        onRequestOtp={handleRequestPasswordlessOtp}
+        onVerifyOtp={handleVerifyPasswordlessOtp}
+        onResendOtp={handleResendPasswordlessOtp}
+      />
+    )
+  }
+
+  if (view === 'welcome' && sessionData) {
+    return (
+      <WelcomeProfilePage
+        session={sessionData}
+        onSkipForNow={() => {
+          setOnboardingDismissed(true)
+          const landing = defaultDashboardView(roles, permissions)
+          navigateTo(routeForView(landing), landing, true)
+        }}
+        onProfileCompleted={async redirectTo => {
+          const updated = await api.session().catch(() => null)
+          if (updated) setSessionData(updated)
+          setOnboardingDismissed(true)
+          const mapped = viewFromPath(redirectTo) || defaultDashboardView(roles, permissions)
+          navigateTo(routeForView(mapped), mapped, true)
+          setNotice('Workspace profile saved to database.')
+        }}
       />
     )
   }
@@ -1090,6 +1060,15 @@ export default function App() {
             >
               <GlobeLock size={18} />
               Control Plane
+            </button>
+          )}
+          {routeViewMap['create-role-user'] && (
+            <button
+              className={view === 'create-role-user' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/super-admin/users', 'create-role-user')}
+            >
+              <UserPlus size={18} />
+              Users &amp; Roles
             </button>
           )}
           {isSuperAdmin && (
@@ -1360,7 +1339,14 @@ export default function App() {
                 <ComplianceAuditorPage onError={setError} />
               )}
               {view === 'super-admin' && (
-                <SuperAdminControlPlanePage onNotice={setNotice} onError={setError} />
+                <SuperAdminControlPlanePage
+                  onOpenUserProvisioning={() => navigateTo('/super-admin/users', 'create-role-user')}
+                  onNotice={setNotice}
+                  onError={setError}
+                />
+              )}
+              {view === 'create-role-user' && (
+                <CreateRoleUserPage onNotice={setNotice} onError={setError} />
               )}
               {view === 'overview' && (
                 <Overview
