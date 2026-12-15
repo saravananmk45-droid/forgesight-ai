@@ -116,6 +116,13 @@ while ((Get-Date) -lt $Deadline) {
         throw "Keycloak process exited unexpectedly with code $($Proc.ExitCode). Inspect $ErrLog and $OutLog."
     }
     if (Test-KeycloakReady) {
+        $listenerLine = netstat -ano -p tcp | Where-Object {
+            $_ -match '^\s*TCP\s+127\.0\.0\.1:8180\s+\S+\s+LISTENING\s+\d+\s*$'
+        } | Select-Object -First 1
+        if ($listenerLine -match '(\d+)\s*$') {
+            [int]$listenerPid = $Matches[1]
+            $listenerPid | Set-Content -Path $PidFile -Encoding ASCII
+        }
         Write-Output "Keycloak started locally (PID $($Proc.Id)) on http://127.0.0.1:8180 (Health: $HealthUrl)"
         exit 0
     }

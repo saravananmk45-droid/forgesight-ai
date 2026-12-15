@@ -11,21 +11,17 @@ import {
   FileBarChart2,
   FileImage,
   Gauge,
+  KeyRound,
   LogOut,
   Plus,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Users,
   X,
 } from 'lucide-react'
 import { api, setUnauthorizedHandler } from './api'
-import {
-  buildEndSessionUrl,
-  completeKeycloakCallback,
-  hasOidcCallbackParams,
-  startKeycloakLogin,
-} from './auth/pkce'
 import { InspectionTable } from './components/Common'
 import { InspectionDetail } from './components/InspectionDetail'
 import { Login } from './components/Login'
@@ -35,14 +31,17 @@ import { AdminView } from './pages/AdminView'
 import { AssetsView } from './pages/AssetsView'
 import { GovernanceView } from './pages/GovernanceView'
 import { IntelligenceView } from './pages/IntelligenceView'
+import { OtpConfigView } from './pages/OtpConfigView'
 import { ReportsView } from './pages/ReportsView'
+import { SignInHelpView } from './pages/SignInHelpView'
+import { VerifyOtpPage } from './pages/VerifyOtpPage'
 import { WorkflowsView } from './pages/WorkflowsView'
 import type {
   Asset,
   Inspection,
   InspectionSummary,
   ModelStatus,
-  OidcPublicConfig,
+  OtpChallengeStartResponse,
   ProcessMeasurement,
   ProcessMeasurementAssociation,
   ReviewRecord,
@@ -58,52 +57,102 @@ type View =
   | 'governance'
   | 'workflows'
   | 'reports'
+  | 'workspace-users'
   | 'admin'
+  | 'otp-config'
 const INSPECTION_PAGE_SIZE = 25
 
-type CompletedOidcBootstrap = {
-  idToken?: string
-  endSessionEndpoint?: string
-  clientId: string
+function normalizePath(pathname: string): string {
+  return pathname.replace(/\/+$/, '') || '/'
 }
 
-let inFlightOidcBootstrap: {
-  search: string
-  promise: Promise<CompletedOidcBootstrap>
-} | null = null
+function isAdminPath(pathname: string): boolean {
+  const normalized = normalizePath(pathname)
+  return normalized === '/admin' || normalized.startsWith('/admin/')
+}
 
-function executeOidcCallbackOnce(search: string): Promise<CompletedOidcBootstrap> {
-  if (inFlightOidcBootstrap && inFlightOidcBootstrap.search === search) {
-    return inFlightOidcBootstrap.promise
+function isOtpPath(pathname: string): boolean {
+  const normalized = normalizePath(pathname)
+  return normalized === '/verify-otp' || normalized === '/admin/verify-otp'
+}
+
+function isHelpPath(pathname: string): boolean {
+  const normalized = normalizePath(pathname)
+  return normalized === '/help/sign-in' || normalized === '/sign-in-help'
+}
+
+function routeForView(view: View): string {
+  switch (view) {
+    case 'admin':
+      return '/admin'
+    case 'otp-config':
+      return '/admin/otp-config'
+    case 'overview':
+      return '/overview'
+    case 'inspections':
+      return '/inspections'
+    case 'assets':
+      return '/workstations'
+    case 'intelligence':
+      return '/intelligence'
+    case 'governance':
+      return '/governance'
+    case 'workflows':
+      return '/workflows'
+    case 'reports':
+      return '/reports'
+    case 'workspace-users':
+      return '/workspace-users'
   }
-  const promise = (async () => {
-    try {
-      const tokens = await completeKeycloakCallback(search)
-      await api.exchangeOidcSession(tokens.accessToken)
-      return {
-        idToken: tokens.idToken,
-        endSessionEndpoint: tokens.endSessionEndpoint,
-        clientId: tokens.clientId,
-      }
-    } finally {
-      window.history.replaceState({}, document.title, window.location.pathname)
-      window.setTimeout(() => {
-        if (inFlightOidcBootstrap?.search === search) {
-          inFlightOidcBootstrap = null
-        }
-      }, 1000)
-    }
-  })()
-  inFlightOidcBootstrap = { search, promise }
-  return promise
+}
+
+function viewFromPath(pathname: string): View | null {
+  const normalized = normalizePath(pathname)
+  if (normalized === '/admin') return 'admin'
+  if (normalized === '/admin/otp-config') return 'otp-config'
+  if (normalized === '/overview') return 'overview'
+  if (normalized === '/inspections') return 'inspections'
+  if (normalized === '/workstations') return 'assets'
+  if (normalized === '/intelligence') return 'intelligence'
+  if (normalized === '/governance') return 'governance'
+  if (normalized === '/workflows') return 'workflows'
+  if (normalized === '/reports') return 'reports'
+  if (normalized === '/workspace-users') return 'workspace-users'
+  return null
+}
+
+function defaultDashboardView(roles: string[], permissions: string[]): View {
+  if (roles.includes('platform_super_admin')) {
+    return 'admin'
+  }
+  if (roles.includes('auditor')) {
+    return 'reports'
+  }
+  if (roles.includes('ai_ml_engineer')) {
+    return 'governance'
+  }
+  if (roles.includes('operator')) {
+    return 'inspections'
+  }
+  if (permissions.includes('inspections:read') || permissions.includes('assets:read')) {
+    return 'overview'
+  }
+  if (permissions.includes('reports:read') || permissions.includes('audit:read')) {
+    return 'reports'
+  }
+  if (permissions.includes('users:manage')) {
+    return 'workspace-users'
+  }
+  return 'overview'
 }
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false)
   const [checkingSession, setCheckingSession] = useState(true)
-  const [oidcConfig, setOidcConfig] = useState<OidcPublicConfig | null>(null)
+  const [routePath, setRoutePath] = useState<string>(() => window.location.pathname)
+  const [pendingChallenge, setPendingChallenge] = useState<OtpChallengeStartResponse | null>(null)
   const [authError, setAuthError] = useState('')
-  const [view, setView] = useState<View>('overview')
+  const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname) ?? 'overview')
   const [assets, setAssets] = useState<Asset[]>([])
   const [assetsAvailable, setAssetsAvailable] = useState<boolean | null>(null)
   const [inspections, setInspections] = useState<Inspection[]>([])
@@ -112,6 +161,7 @@ export default function App() {
   const [health, setHealth] = useState<ServiceHealth | null>(null)
   const [actor, setActor] = useState('')
   const [tenantId, setTenantId] = useState('')
+  const [roles, setRoles] = useState<string[]>([])
   const [permissions, setPermissions] = useState<string[]>([])
   const [selected, setSelected] = useState<Inspection | null>(null)
   const [selectedReviews, setSelectedReviews] = useState<ReviewRecord[]>([])
@@ -133,23 +183,27 @@ export default function App() {
   const [listRevision, setListRevision] = useState(0)
   const outageObserved = useRef(false)
   const processContextRequest = useRef(0)
-  const oidcLogoutMeta = useRef<{
-    idToken?: string
-    endSessionEndpoint?: string
-    clientId: string
-  } | null>(null)
 
-  const refresh = useCallback(async () => {
-    const results = await Promise.allSettled([
-      api.assets(),
-      api.inspections({ limit: 5 }),
-      api.model(),
-      api.inspectionSummary(),
+  const refresh = useCallback(async (activePermissions: string[] = permissions) => {
+    const checkAssets = activePermissions.length === 0 || activePermissions.includes('assets:read')
+    const checkInspections = activePermissions.length === 0 || activePermissions.includes('inspections:read')
+    const checkModels = activePermissions.length === 0 || activePermissions.includes('models:read')
+
+    const errors: string[] = []
+    const [assetResult, inspectionResult, modelResult, summaryResult, healthResult] = await Promise.allSettled([
+      checkAssets ? api.assets() : Promise.resolve<Asset[]>([]),
+      checkInspections
+        ? api.inspections({ limit: 5 })
+        : Promise.resolve<{ rows: Inspection[]; total: number }>({ rows: [], total: 0 }),
+      checkModels ? api.model() : Promise.resolve<ModelStatus | null>(null),
+      checkInspections ? api.inspectionSummary() : Promise.resolve<InspectionSummary | null>(null),
       api.health(),
     ] as const)
-    const errors: string[] = []
-    const [assetResult, inspectionResult, modelResult, summaryResult, healthResult] = results
-    if (assetResult.status === 'fulfilled') {
+
+    if (!checkAssets) {
+      setAssets([])
+      setAssetsAvailable(null)
+    } else if (assetResult.status === 'fulfilled') {
       setAssets(assetResult.value)
       setAssetsAvailable(true)
     } else {
@@ -157,7 +211,13 @@ export default function App() {
       setAssetsAvailable(false)
       errors.push('workstations')
     }
-    if (inspectionResult.status === 'fulfilled') {
+
+    if (!checkInspections) {
+      setInspections([])
+      setListTotal(0)
+      setListError('')
+      setSelected(null)
+    } else if (inspectionResult.status === 'fulfilled') {
       setInspections(inspectionResult.value.rows)
       setListTotal(inspectionResult.value.total)
       setListError('')
@@ -170,16 +230,21 @@ export default function App() {
       setSelected(null)
       errors.push('recent inspections')
     }
-    if (modelResult.status === 'fulfilled') setModel(modelResult.value)
+
+    if (!checkModels) setModel(null)
+    else if (modelResult.status === 'fulfilled') setModel(modelResult.value)
     else {
       setModel(null)
       errors.push('model status')
     }
-    if (summaryResult.status === 'fulfilled') setSummary(summaryResult.value)
+
+    if (!checkInspections) setSummary(null)
+    else if (summaryResult.status === 'fulfilled') setSummary(summaryResult.value)
     else {
       setSummary(null)
       errors.push('inspection summary')
     }
+
     if (healthResult.status === 'fulfilled') setHealth(healthResult.value)
     else {
       setHealth(null)
@@ -188,67 +253,89 @@ export default function App() {
     if (errors.length) {
       throw new Error(`Could not load current ${errors.join(', ')}. Retry when the service is available.`)
     }
-  }, [])
+  }, [permissions])
 
   const closeSelectedInspection = useCallback(() => setSelected(null), [])
 
+  const navigateTo = useCallback((nextPath: string, nextView?: View, replace = false) => {
+    if (window.location.pathname !== nextPath) {
+      if (replace) {
+        window.history.replaceState({}, '', nextPath)
+      } else {
+        window.history.pushState({}, '', nextPath)
+      }
+      setRoutePath(nextPath)
+    }
+    if (nextView) {
+      setView(nextView)
+    }
+    setSelected(null)
+  }, [])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = window.location.pathname
+      setRoutePath(next)
+      const mapped = viewFromPath(next)
+      if (mapped) setView(mapped)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      oidcLogoutMeta.current = null
       setAuthenticated(false)
+      setPendingChallenge(null)
       setSelected(null)
+      setAssets([])
+      setInspections([])
+      setSummary(null)
+      setModel(null)
+      setRoles([])
       setPermissions([])
       setAuthError('Your session expired or was revoked. Please sign in again.')
+      navigateTo('/admin', undefined, true)
     })
     return () => setUnauthorizedHandler(null)
-  }, [])
+  }, [navigateTo])
 
   useEffect(() => {
     let active = true
     async function bootstrapAuth() {
-      const configPromise = api.oidcConfig().catch(() => null)
-      const currentSearch = window.location.search
-      if (hasOidcCallbackParams(currentSearch)) {
-        try {
-          const meta = await executeOidcCallbackOnce(currentSearch)
-          oidcLogoutMeta.current = meta
-          const session = await api.session()
-          if (active) {
-            setActor(session.actor)
-            setTenantId(session.tenant_id)
-            setPermissions(session.permissions ?? [])
-            setAuthenticated(true)
-            setAuthError('')
-          }
-        } catch (cause) {
-          if (active) {
-            setAuthenticated(false)
-            setAuthError(cause instanceof Error ? cause.message : 'Keycloak authentication failed')
-          }
-        } finally {
-          const cfg = await configPromise
-          if (active) {
-            setOidcConfig(cfg)
-            setCheckingSession(false)
-          }
-        }
-        return
-      }
-
       try {
-        const [session, cfg] = await Promise.all([api.session(), configPromise])
+        const session = await api.session()
         if (active) {
-          setOidcConfig(cfg)
+          const sessionRoles = session.roles ?? []
+          const sessionPerms = session.permissions ?? []
           setActor(session.actor)
           setTenantId(session.tenant_id)
-          setPermissions(session.permissions ?? [])
+          setRoles(sessionRoles)
+          setPermissions(sessionPerms)
+          const landing = defaultDashboardView(sessionRoles, sessionPerms)
+          const currentPathView = viewFromPath(window.location.pathname)
+          if (currentPathView === 'admin' || currentPathView === 'otp-config') {
+            if (sessionRoles.includes('platform_super_admin')) {
+              setView(currentPathView)
+            } else {
+              // Preserve the /admin path when manually visited so Access Denied renders cleanly
+              setView(landing)
+            }
+          } else if (currentPathView) {
+            setView(currentPathView)
+          } else {
+            navigateTo(routeForView(landing), landing, true)
+          }
           setAuthenticated(true)
         }
       } catch {
-        const cfg = await configPromise
         if (active) {
-          setOidcConfig(cfg)
           setAuthenticated(false)
+          setRoles([])
+          setPermissions([])
+          if (!isHelpPath(window.location.pathname) && !isAdminPath(window.location.pathname)) {
+            navigateTo('/admin', undefined, true)
+          }
         }
       } finally {
         if (active) setCheckingSession(false)
@@ -258,7 +345,7 @@ export default function App() {
     return () => {
       active = false
     }
-  }, [])
+  }, [navigateTo])
 
   useEffect(() => {
     if (!authenticated) return
@@ -430,50 +517,54 @@ export default function App() {
 
   async function applySession() {
     const session = await api.session()
+    const sessionRoles = session.roles ?? []
+    const sessionPerms = session.permissions ?? []
     setActor(session.actor)
     setTenantId(session.tenant_id)
-    setPermissions(session.permissions ?? [])
+    setRoles(sessionRoles)
+    setPermissions(sessionPerms)
+    setPendingChallenge(null)
+    const targetView = defaultDashboardView(sessionRoles, sessionPerms)
+    navigateTo(routeForView(targetView), targetView, true)
     setAuthenticated(true)
     setError('')
+    setNotice('')
   }
 
-  async function handleLoginKey(key: string) {
+  async function handleStartOtp(email: string, password: string) {
     setAuthError('')
-    await api.login(key)
+    const challenge = await api.startEmailOtpLogin(email, password, 'unified')
+    setPendingChallenge(challenge)
+    navigateTo('/verify-otp')
+  }
+
+  async function handleResendOtp(challengeId: string) {
+    setAuthError('')
+    const updated = await api.resendEmailOtp(challengeId, 'unified')
+    setPendingChallenge(updated)
+    return updated
+  }
+
+  async function handleVerifyOtp(challengeId: string, otpCode: string) {
+    setAuthError('')
+    await api.verifyEmailOtp(challengeId, otpCode, 'unified')
     await applySession()
-  }
-
-  async function handleLoginUser(username: string, password: string) {
-    setAuthError('')
-    await api.loginUser(username, password)
-    await applySession()
-  }
-
-  async function handleLoginKeycloak() {
-    if (!oidcConfig) {
-      throw new Error('Keycloak OIDC configuration is unavailable')
-    }
-    setAuthError('')
-    await startKeycloakLogin(oidcConfig)
   }
 
   async function handleLogout() {
-    const logoutMeta = oidcLogoutMeta.current
-    oidcLogoutMeta.current = null
     await api.logout().catch(() => undefined)
     setAuthenticated(false)
+    setPendingChallenge(null)
     setSelected(null)
+    setAssets([])
+    setInspections([])
+    setSummary(null)
+    setModel(null)
+    setRoles([])
     setPermissions([])
-    if (logoutMeta?.endSessionEndpoint) {
-      window.location.assign(
-        buildEndSessionUrl({
-          endSessionEndpoint: logoutMeta.endSessionEndpoint,
-          postLogoutRedirectUri: `${window.location.origin}/`,
-          clientId: logoutMeta.clientId,
-          idTokenHint: logoutMeta.idToken,
-        }),
-      )
-    }
+    setError('')
+    setNotice('')
+    navigateTo('/admin', undefined, true)
   }
 
   async function handleAsset(payload: {
@@ -624,11 +715,17 @@ export default function App() {
     .join('')
   const lastVisible = Math.min(pageOffset + INSPECTION_PAGE_SIZE, listTotal)
 
+  const isAdminRoute = isAdminPath(routePath)
+  const isSuperAdmin = roles.includes('platform_super_admin')
+  const canOverview = permissions.length === 0 || hasAnyPermission(permissions, ['inspections:read', 'assets:read'])
+  const canInspections = permissions.length === 0 || hasAnyPermission(permissions, ['inspections:read', 'inspections:write'])
+  const canWriteInspections = permissions.length === 0 || permissions.includes('inspections:write')
+  const canAssets = permissions.length === 0 || hasAnyPermission(permissions, ['assets:read', 'assets:write'])
   const canIntelligence = hasAnyPermission(permissions, ['intelligence:read', 'simulations:run'])
   const canGovernance = hasAnyPermission(permissions, ['datasets:read', 'models:read', 'approvals:decide'])
   const canWorkflows = hasAnyPermission(permissions, ['workflows:read', 'workflows:write'])
   const canReports = hasAnyPermission(permissions, ['reports:read', 'audit:read'])
-  const canAdmin = hasAnyPermission(permissions, ['users:manage', 'tenants:manage'])
+  const canWorkspaceUsers = !isSuperAdmin && permissions.includes('users:manage')
 
   const viewTitle: Record<View, string> = {
     overview: 'Overview',
@@ -638,8 +735,24 @@ export default function App() {
     governance: 'AI Governance',
     workflows: 'Workflows',
     reports: 'Reports & Audit',
-    admin: 'Administration',
+    'workspace-users': 'Workspace Users',
+    admin: 'Global Platform',
+    'otp-config': 'OTP Configuration',
   }
+
+  const routeViewMap: Record<View, boolean> = {
+    overview: canOverview,
+    inspections: canInspections,
+    assets: canAssets,
+    intelligence: canIntelligence,
+    governance: canGovernance,
+    workflows: canWorkflows,
+    reports: canReports,
+    'workspace-users': canWorkspaceUsers,
+    admin: isSuperAdmin,
+    'otp-config': isSuperAdmin,
+  }
+  const hasRoutePermission = !isAdminRoute ? routeViewMap[view] : isSuperAdmin
 
   if (checkingSession) {
     return (
@@ -650,12 +763,27 @@ export default function App() {
     )
   }
   if (!authenticated) {
+    if (isHelpPath(routePath)) {
+      return <SignInHelpView onBackToSignIn={() => navigateTo('/admin')} />
+    }
+    if (isOtpPath(routePath) && pendingChallenge) {
+      return (
+        <VerifyOtpPage
+          challenge={pendingChallenge}
+          onVerifyOtp={handleVerifyOtp}
+          onResendOtp={handleResendOtp}
+          onBackToSignIn={() => {
+            setPendingChallenge(null)
+            navigateTo('/admin')
+          }}
+          onOpenHelp={() => navigateTo('/help/sign-in')}
+        />
+      )
+    }
     return (
       <Login
-        onLoginKey={handleLoginKey}
-        onLoginUser={handleLoginUser}
-        onLoginKeycloak={handleLoginKeycloak}
-        oidcConfig={oidcConfig}
+        onStartOtp={handleStartOtp}
+        onOpenHelp={() => navigateTo('/help/sign-in')}
         initialError={authError}
       />
     )
@@ -682,47 +810,59 @@ export default function App() {
           </div>
           <ChevronDown size={15} />
         </div>
-        <span className="nav-label">WORKSPACE</span>
+        <span className="nav-label">{isSuperAdmin ? 'PLATFORM ADMIN' : 'WORKSPACE'}</span>
         <nav className="side-nav" aria-label="Main navigation">
-          <button
-            className={view === 'overview' ? 'nav-item active' : 'nav-item'}
-            onClick={() => {
-              setView('overview')
-              setSelected(null)
-            }}
-          >
-            <Gauge size={18} />
-            Overview
-          </button>
-          <button
-            className={view === 'inspections' ? 'nav-item active' : 'nav-item'}
-            onClick={() => {
-              setView('inspections')
-              setSelected(null)
-            }}
-          >
-            <FileImage size={18} />
-            Inspections
-            <span className="nav-count">{summary?.total ?? '—'}</span>
-          </button>
-          <button
-            className={view === 'assets' ? 'nav-item active' : 'nav-item'}
-            onClick={() => {
-              setView('assets')
-              setSelected(null)
-            }}
-          >
-            <Boxes size={18} />
-            Workstations
-            <span className="nav-count">{assets.length}</span>
-          </button>
+          {isSuperAdmin && (
+            <button
+              className={view === 'admin' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/admin', 'admin')}
+            >
+              <Users size={18} />
+              Global Platform
+            </button>
+          )}
+          {isSuperAdmin && (
+            <button
+              className={view === 'otp-config' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/admin/otp-config', 'otp-config')}
+            >
+              <KeyRound size={18} />
+              OTP Configuration
+            </button>
+          )}
+          {!isSuperAdmin && canOverview && (
+            <button
+              className={view === 'overview' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/overview', 'overview')}
+            >
+              <Gauge size={18} />
+              Overview
+            </button>
+          )}
+          {!isSuperAdmin && canInspections && (
+            <button
+              className={view === 'inspections' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/inspections', 'inspections')}
+            >
+              <FileImage size={18} />
+              Inspections
+              <span className="nav-count">{summary?.total ?? '—'}</span>
+            </button>
+          )}
+          {!isSuperAdmin && canAssets && (
+            <button
+              className={view === 'assets' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/workstations', 'assets')}
+            >
+              <Boxes size={18} />
+              Workstations
+              <span className="nav-count">{assets.length}</span>
+            </button>
+          )}
           {canIntelligence && (
             <button
               className={view === 'intelligence' ? 'nav-item active' : 'nav-item'}
-              onClick={() => {
-                setView('intelligence')
-                setSelected(null)
-              }}
+              onClick={() => navigateTo('/intelligence', 'intelligence')}
             >
               <Sparkles size={18} />
               Intelligence
@@ -731,10 +871,7 @@ export default function App() {
           {canGovernance && (
             <button
               className={view === 'governance' ? 'nav-item active' : 'nav-item'}
-              onClick={() => {
-                setView('governance')
-                setSelected(null)
-              }}
+              onClick={() => navigateTo('/governance', 'governance')}
             >
               <ShieldCheck size={18} />
               AI Governance
@@ -743,37 +880,28 @@ export default function App() {
           {canWorkflows && (
             <button
               className={view === 'workflows' ? 'nav-item active' : 'nav-item'}
-              onClick={() => {
-                setView('workflows')
-                setSelected(null)
-              }}
+              onClick={() => navigateTo('/workflows', 'workflows')}
             >
               <Bell size={18} />
               Workflows
             </button>
           )}
-          {canReports && (
+          {!isSuperAdmin && canReports && (
             <button
               className={view === 'reports' ? 'nav-item active' : 'nav-item'}
-              onClick={() => {
-                setView('reports')
-                setSelected(null)
-              }}
+              onClick={() => navigateTo('/reports', 'reports')}
             >
               <FileBarChart2 size={18} />
               Reports & Audit
             </button>
           )}
-          {canAdmin && (
+          {canWorkspaceUsers && (
             <button
-              className={view === 'admin' ? 'nav-item active' : 'nav-item'}
-              onClick={() => {
-                setView('admin')
-                setSelected(null)
-              }}
+              className={view === 'workspace-users' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/workspace-users', 'workspace-users')}
             >
               <Users size={18} />
-              Administration
+              Workspace Users
             </button>
           )}
         </nav>
@@ -841,7 +969,31 @@ export default function App() {
               </button>
             </div>
           )}
-          {view === 'overview' && (
+          {!hasRoutePermission ? (
+            <section className="surface" style={{ maxWidth: 600 }}>
+              <div className="form-icon">
+                <ShieldAlert size={20} />
+              </div>
+              <h2>{isAdminRoute ? 'Super Admin Access Required' : 'Access Denied'}</h2>
+              <p className="muted" style={{ marginBottom: 16 }}>
+                {isAdminRoute
+                  ? 'The /admin portal is restricted to users with the Super Admin role assigned in Keycloak. Your current session does not hold Super Admin privileges.'
+                  : 'Your assigned Keycloak role does not grant access to this route.'}
+              </p>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => {
+                  const landing = defaultDashboardView(roles, permissions)
+                  navigateTo(routeForView(landing), landing)
+                }}
+              >
+                Return to authorized dashboard
+              </button>
+            </section>
+          ) : (
+            <>
+              {view === 'overview' && (
             <Overview
               inspections={inspections}
               assets={assets}
@@ -849,10 +1001,10 @@ export default function App() {
               model={model}
               summary={summary}
               health={health}
-              onNew={() => setView('inspections')}
+              onNew={() => navigateTo('/inspections', 'inspections')}
               onSelect={row => {
                 setSelected(row)
-                setView('inspections')
+                navigateTo('/inspections', 'inspections')
               }}
             />
           )}
@@ -864,15 +1016,17 @@ export default function App() {
                   <h1>Inspection evidence</h1>
                   <p>Review incoming observations and their model evidence.</p>
                 </div>
-                <button
-                  className="button primary"
-                  onClick={() => document.getElementById('inspection-upload')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                >
-                  <Plus size={17} />
-                  New inspection
-                </button>
+                {canWriteInspections && (
+                  <button
+                    className="button primary"
+                    onClick={() => document.getElementById('inspection-upload')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                  >
+                    <Plus size={17} />
+                    New inspection
+                  </button>
+                )}
               </div>
-              <UploadPanel assets={assets} busy={busy} onSubmit={handleInspection} />
+              {canWriteInspections && <UploadPanel assets={assets} busy={busy} onSubmit={handleInspection} />}
               <div className="section-heading table-heading">
                 <div>
                   <h2>Inspection records</h2>
@@ -1032,13 +1186,22 @@ export default function App() {
               canReadAudit={permissions.includes('audit:read')}
             />
           )}
-          {view === 'admin' && (
+          {(view === 'admin' || view === 'workspace-users') && (
             <AdminView
+              isSuperAdmin={isSuperAdmin}
               canManageUsers={permissions.includes('users:manage')}
               canManageTenants={permissions.includes('tenants:manage')}
               onNotice={setNotice}
               onError={setError}
             />
+          )}
+          {view === 'otp-config' && isSuperAdmin && (
+            <OtpConfigView
+              onNotice={setNotice}
+              onError={setError}
+            />
+          )}
+            </>
           )}
         </div>
         <footer className="page-footer">

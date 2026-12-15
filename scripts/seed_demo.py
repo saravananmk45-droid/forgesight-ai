@@ -67,7 +67,9 @@ def seed_demo(demo_dir: Path, *, reset: bool = False) -> dict[str, str]:
             ensure_tenant_and_rbac(
                 session, DEMO_TENANT_ID, tenant_name="[DEMO] Local Assembly Plant"
             )
-            roles = {role.name: role for role in session.scalars(select(Role)).all()}
+            roles: dict[str, Role] = {
+                role.name: role for role in session.scalars(select(Role)).all()
+            }
             existing_user = session.scalar(
                 select(UserAccount).where(
                     UserAccount.tenant_id == DEMO_TENANT_ID,

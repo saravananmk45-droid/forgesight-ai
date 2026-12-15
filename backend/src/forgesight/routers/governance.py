@@ -123,11 +123,10 @@ def list_datasets(
     request: Request, session: SessionDep, principal: DatasetsReadDep
 ) -> list[Dataset]:
     tenant_id = principal.tenant_id
-    return list(
-        session.scalars(
-            select(Dataset).where(Dataset.tenant_id == tenant_id).order_by(Dataset.name.asc())
-        )
-    )
+    filters = [Dataset.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(Dataset.owner_user_id == principal.user_id)
+    return list(session.scalars(select(Dataset).where(*filters).order_by(Dataset.name.asc())))
 
 
 @router.post("/datasets", response_model=DatasetRead, status_code=status.HTTP_201_CREATED)
@@ -141,6 +140,7 @@ def create_dataset(
         name=payload.name,
         domain_stage=payload.domain_stage,
         description=payload.description,
+        owner_user_id=principal.user_id,
         created_by=principal.actor,
     )
     session.add(dataset)
@@ -170,9 +170,10 @@ def list_dataset_versions(
     dataset_id: str, request: Request, session: SessionDep, principal: DatasetsReadDep
 ) -> list[DatasetVersionRead]:
     tenant_id = principal.tenant_id
-    dataset = session.scalar(
-        select(Dataset).where(Dataset.id == dataset_id, Dataset.tenant_id == tenant_id)
-    )
+    ds_filters = [Dataset.id == dataset_id, Dataset.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        ds_filters.append(Dataset.owner_user_id == principal.user_id)
+    dataset = session.scalar(select(Dataset).where(*ds_filters))
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     rows = session.scalars(
@@ -196,9 +197,10 @@ def create_dataset_version(
     principal: DatasetsWriteDep,
 ) -> DatasetVersionRead:
     tenant_id = principal.tenant_id
-    dataset = session.scalar(
-        select(Dataset).where(Dataset.id == dataset_id, Dataset.tenant_id == tenant_id)
-    )
+    ds_filters = [Dataset.id == dataset_id, Dataset.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        ds_filters.append(Dataset.owner_user_id == principal.user_id)
+    dataset = session.scalar(select(Dataset).where(*ds_filters))
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     if not payload.rights_reviewed:
@@ -259,11 +261,10 @@ def list_models(
     request: Request, session: SessionDep, principal: ModelsReadDep
 ) -> list[AIModel]:
     tenant_id = principal.tenant_id
-    return list(
-        session.scalars(
-            select(AIModel).where(AIModel.tenant_id == tenant_id).order_by(AIModel.name.asc())
-        )
-    )
+    filters = [AIModel.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(AIModel.owner_user_id == principal.user_id)
+    return list(session.scalars(select(AIModel).where(*filters).order_by(AIModel.name.asc())))
 
 
 @router.post("/models", response_model=AIModelRead, status_code=status.HTTP_201_CREATED)
@@ -290,6 +291,7 @@ def create_model(
         asset_id=asset_id,
         product_code=payload.product_code,
         description=payload.description,
+        owner_user_id=principal.user_id,
         created_by=principal.actor,
     )
     session.add(ai_model)
@@ -319,9 +321,10 @@ def list_model_versions(
     model_id: str, request: Request, session: SessionDep, principal: ModelsReadDep
 ) -> list[ModelVersionRead]:
     tenant_id = principal.tenant_id
-    ai_model = session.scalar(
-        select(AIModel).where(AIModel.id == model_id, AIModel.tenant_id == tenant_id)
-    )
+    model_filters = [AIModel.id == model_id, AIModel.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        model_filters.append(AIModel.owner_user_id == principal.user_id)
+    ai_model = session.scalar(select(AIModel).where(*model_filters))
     if ai_model is None:
         raise HTTPException(status_code=404, detail="AI model not found")
     rows = session.scalars(
@@ -345,9 +348,10 @@ def create_model_version(
     principal: ModelsWriteDep,
 ) -> ModelVersionRead:
     tenant_id = principal.tenant_id
-    ai_model = session.scalar(
-        select(AIModel).where(AIModel.id == model_id, AIModel.tenant_id == tenant_id)
-    )
+    model_filters = [AIModel.id == model_id, AIModel.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        model_filters.append(AIModel.owner_user_id == principal.user_id)
+    ai_model = session.scalar(select(AIModel).where(*model_filters))
     if ai_model is None:
         raise HTTPException(status_code=404, detail="AI model not found")
     if payload.dataset_version_id is not None:

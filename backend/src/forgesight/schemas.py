@@ -724,3 +724,139 @@ class SimulationRunRead(BaseModel):
     uncertainty_notice: str
     created_by: str
     created_at: datetime
+
+
+class EmailOtpLoginStartRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=1, max_length=256)
+    scope: Literal["workspace", "admin", "unified"] = "unified"
+
+
+class EmailOtpLoginStartResponse(BaseModel):
+    status: Literal["otp_required"]
+    challenge_id: str
+    masked_email: str
+    expires_in_seconds: int
+    resend_cooldown_seconds: int
+    max_attempts: int
+
+
+class EmailOtpResendRequest(BaseModel):
+    challenge_id: str = Field(min_length=8, max_length=64)
+    scope: Literal["workspace", "admin", "unified"] = "unified"
+
+
+class EmailOtpVerifyRequest(BaseModel):
+    challenge_id: str = Field(min_length=8, max_length=64)
+    otp_code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+    scope: Literal["workspace", "admin", "unified"] = "unified"
+
+
+class RoleSummaryRead(BaseModel):
+    role_name: str
+    description: str
+    user_count: int
+    active_user_count: int
+    tenant_count: int
+
+
+class TenantSummaryRead(BaseModel):
+    tenant_id: str
+    tenant_name: str
+    status: str
+    created_at: datetime
+    user_count: int
+    active_user_count: int
+    asset_count: int
+    inspection_count: int
+    anomaly_count: int
+    unresolved_inspections: int
+    review_count: int
+    open_workflows: int
+    dataset_count: int
+    model_count: int
+    quality_memory_count: int
+    anomaly_rate: float
+
+
+class PlatformActivityRead(BaseModel):
+    id: str
+    tenant_id: str
+    actor: str
+    action: str
+    target_id: str
+    created_at: datetime
+
+
+class PlatformOverviewRead(BaseModel):
+    total_tenants: int
+    active_tenants: int
+    total_users: int
+    active_users: int
+    disabled_users: int
+    total_assets: int
+    total_inspections: int
+    unresolved_inspections: int
+    total_reviews: int
+    open_workflows: int
+    total_datasets: int
+    total_models: int
+    total_quality_memory_entries: int
+    role_summaries: list[RoleSummaryRead]
+    tenant_summaries: list[TenantSummaryRead]
+    recent_activity: list[PlatformActivityRead]
+
+
+class TenantDrilldownUserRead(BaseModel):
+    id: str
+    username: str
+    email: str
+    display_name: str
+    status: str
+    roles: list[str]
+    created_at: datetime
+
+
+class TenantDrilldownRead(BaseModel):
+    summary: TenantSummaryRead
+    by_inspection_status: dict[str, int]
+    reviews_by_disposition: dict[str, int]
+    role_counts: dict[str, int]
+    users: list[TenantDrilldownUserRead]
+    recent_activity: list[PlatformActivityRead]
+
+
+class OtpConfigRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    otp_expiry_seconds: int
+    resend_cooldown_seconds: int
+    max_verification_attempts: int
+    lockout_duration_seconds: int
+    auto_unlock_enabled: bool
+    updated_by: str
+    updated_at: datetime
+
+
+class OtpConfigUpdate(BaseModel):
+    otp_expiry_seconds: int = Field(ge=60, le=1800)
+    resend_cooldown_seconds: int = Field(ge=15, le=600)
+    max_verification_attempts: int = Field(ge=1, le=10)
+    lockout_duration_seconds: int = Field(ge=60, le=604800)
+    auto_unlock_enabled: bool = True
+
+
+class OtpLockoutRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    email: str
+    failed_attempts_total: int
+    locked_until: datetime | None
+    last_failed_at: datetime | None
+    unlocked_by: str | None
+    unlocked_at: datetime | None
+
+
+class OtpPolicyBundleRead(BaseModel):
+    config: OtpConfigRead
+    active_lockouts: list[OtpLockoutRead]

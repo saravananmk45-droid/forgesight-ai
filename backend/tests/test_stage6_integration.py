@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 from sqlalchemy import create_engine, inspect, text
 
 from forgesight.api import create_app
@@ -52,7 +53,7 @@ def test_end_to_end_cross_layer_integration_and_latency_sla(tmp_path: Path) -> N
     artifact_sha = str(meta["artifact_sha256"])
 
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="integ-tenant",
         database_url=f"sqlite:///{(tmp_path / 'integ.sqlite3').as_posix()}",
         storage_path=tmp_path / "storage",
@@ -320,7 +321,7 @@ def test_seed_demo_script_creates_isolated_demo_db(tmp_path: Path) -> None:
     import sys
 
     sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
-    import seed_demo  # type: ignore[import-not-found]
+    import seed_demo
 
     demo_dir = tmp_path / "storage-demo-test"
     res = seed_demo.seed_demo(demo_dir, reset=True)
@@ -333,7 +334,7 @@ def test_seed_demo_script_creates_isolated_demo_db(tmp_path: Path) -> None:
             tables
         )
         with engine.connect() as conn:
-            count = conn.execute(text("SELECT COUNT(*) FROM assets")).scalar_one()
+            count = int(conn.execute(text("SELECT COUNT(*) FROM assets")).scalar_one())
             assert count == 3
     finally:
         engine.dispose()

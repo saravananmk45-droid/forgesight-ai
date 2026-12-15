@@ -150,7 +150,7 @@ def _ensure_keycloak_platform_admin(
             raise RuntimeError(f"Failed updating Platform Admin in Keycloak: {upd_status} {upd_body}")
         action_status = "KEYCLOAK_USER_UPDATED"
     else:
-        required_actions = ["CONFIGURE_TOTP"]
+        required_actions: list[str] = []
         if require_password_update:
             required_actions.append("UPDATE_PASSWORD")
         create_payload: dict[str, Any] = {

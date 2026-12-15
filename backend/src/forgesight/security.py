@@ -18,11 +18,17 @@ from uuid import UUID, uuid4
 from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import APIKeyCookie
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from forgesight.config import Settings
 from forgesight.db import get_session
-from forgesight.models import AuditEvent, RevokedSession, Tenant, UserAccount
+from forgesight.models import (
+    AuditEvent,
+    RevokedSession,
+    Tenant,
+    UserAccount,
+    UserRoleAssignment,
+)
 from forgesight.oidc import JWKSCache, resolve_or_provision_oidc_user, verify_oidc_jwt
 from forgesight.rbac import BOOTSTRAP_ROLES, ensure_tenant_and_rbac, permissions_for_roles
 
@@ -45,6 +51,24 @@ class AuthPrincipal:
     tenant_id: str
     roles: tuple[str, ...]
     permissions: frozenset[str]
+
+    @property
+    def is_super_admin(self) -> bool:
+        return "platform_super_admin" in self.roles
+
+    @property
+    def has_tenant_oversight(self) -> bool:
+        """True for test/service sessions or roles explicitly granted tenant-wide oversight."""
+        return self.user_id is None or bool(
+            {
+                "tenants:manage",
+                "users:manage",
+                "audit:read",
+                "approvals:decide",
+                "models:approve",
+            }
+            & self.permissions
+        )
 
 
 class LoginRateLimiter:
@@ -318,9 +342,23 @@ def require_principal(
                     detail="Target tenant is inactive or unauthorized",
                 )
         user_id = claims.get("uid")
+        user_record: UserAccount | None = None
         if user_id is not None:
-            user = db_session.get(UserAccount, str(user_id))
-            if user is None or user.tenant_id != claims_tenant_id or user.status != "active":
+            user_record = (
+                db_session.query(UserAccount)
+                .options(
+                    joinedload(UserAccount.role_assignments).joinedload(
+                        UserRoleAssignment.role
+                    )
+                )
+                .filter(UserAccount.id == str(user_id))
+                .first()
+            )
+            if (
+                user_record is None
+                or user_record.tenant_id != claims_tenant_id
+                or user_record.status != "active"
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="User account is inactive or unavailable",
@@ -358,6 +396,10 @@ def require_principal(
         if isinstance(raw_roles, list)
         else BOOTSTRAP_ROLES
     )
+    if user_record is not None:
+        db_assigned = tuple(sorted({a.role.name for a in user_record.role_assignments}))
+        if db_assigned:
+            roles = db_assigned
     principal = AuthPrincipal(
         actor=str(claims["sub"]),
         user_id=str(claims["uid"]) if isinstance(claims.get("uid"), str) else None,
@@ -405,3 +447,14 @@ def require_any_permission(*allowed: str) -> Callable[[AuthPrincipal], AuthPrinc
         return principal
 
     return dependency
+
+
+def require_super_admin(
+    principal: Annotated[AuthPrincipal, Depends(require_principal)],
+) -> AuthPrincipal:
+    if "platform_super_admin" not in principal.roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin role is required for this resource",
+        )
+    return principal

@@ -51,6 +51,7 @@ from forgesight.schemas import (
     ReviewCreate,
     ReviewRead,
 )
+from forgesight.security import AuthPrincipal
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -101,13 +102,18 @@ def _inspection_response(inspection: Inspection) -> InspectionRead:
 
 
 def _inspection_query(
-    _session: Session, tenant_id: str, inspection_id: str | None = None
+    _session: Session,
+    tenant_id: str,
+    inspection_id: str | None = None,
+    principal: AuthPrincipal | None = None,
 ) -> Select[Inspection]:
     query = (
         select(Inspection)
         .options(joinedload(Inspection.asset), joinedload(Inspection.prediction))
         .where(Inspection.tenant_id == tenant_id)
     )
+    if principal is not None and not principal.has_tenant_oversight:
+        query = query.where(Inspection.owner_user_id == principal.user_id)
     if inspection_id is not None:
         query = query.where(Inspection.id == inspection_id)
     return query
@@ -193,6 +199,14 @@ async def create_inspection(
     )
     if existing is not None:
         if (
+            not principal.has_tenant_oversight
+            and existing.owner_user_id != principal.user_id
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Source observation ID conflicts with another account record",
+            )
+        if (
             existing.image_sha256 != digest
             or existing.product_code != product_code
             or existing.batch_id != batch_id
@@ -224,6 +238,7 @@ async def create_inspection(
         image_sha256=digest,
         image_width=width,
         image_height=height,
+        owner_user_id=principal.user_id,
         status="not_evaluated",
     )
     active_model = request.app.state.model
@@ -370,6 +385,8 @@ def list_inspections(
 ) -> list[InspectionRead]:
     tenant_id = principal.tenant_id
     filters = [Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(Inspection.owner_user_id == principal.user_id)
     if status_filter is not None:
         filters.append(Inspection.status == status_filter)
     if asset_external_id is not None:
@@ -407,7 +424,7 @@ def list_inspections(
     }
     order = asc if sort_order == "asc" else desc
     rows = session.scalars(
-        _inspection_query(session, tenant_id)
+        _inspection_query(session, tenant_id, principal=principal)
         .where(*filters)
         .order_by(order(sort_columns[sort_by]), Inspection.id.asc())
         .offset(offset)
@@ -420,9 +437,12 @@ def list_inspections(
 def inspection_summary(
     session: SessionDep, principal: InspectionsReadDep
 ) -> InspectionSummaryRead:
+    filters = [Inspection.tenant_id == principal.tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(Inspection.owner_user_id == principal.user_id)
     rows = session.execute(
         select(Inspection.status, func.count())
-        .where(Inspection.tenant_id == principal.tenant_id)
+        .where(*filters)
         .group_by(Inspection.status)
     ).all()
     by_status = {inspection_status: count for inspection_status, count in rows}
@@ -439,7 +459,7 @@ def get_inspection(
     inspection_id: str, session: SessionDep, principal: InspectionsReadDep
 ) -> InspectionRead:
     row = session.scalar(
-        _inspection_query(session, principal.tenant_id, inspection_id)
+        _inspection_query(session, principal.tenant_id, inspection_id, principal=principal)
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Inspection not found")
@@ -451,9 +471,10 @@ def get_inspection_image(
     inspection_id: str, request: Request, session: SessionDep, principal: InspectionsReadDep
 ) -> FileResponse:
     tenant_id = principal.tenant_id
-    row = session.scalar(
-        select(Inspection).where(Inspection.id == inspection_id, Inspection.tenant_id == tenant_id)
-    )
+    filters = [Inspection.id == inspection_id, Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(Inspection.owner_user_id == principal.user_id)
+    row = session.scalar(select(Inspection).where(*filters))
     if row is None:
         raise HTTPException(status_code=404, detail="Inspection not found")
     storage_root = request.app.state.settings.storage_path.resolve()
@@ -470,9 +491,10 @@ def list_reviews(
     principal: InspectionsReadDep,
 ) -> list[ReviewRead]:
     tenant_id = principal.tenant_id
-    inspection = session.scalar(
-        select(Inspection).where(Inspection.id == inspection_id, Inspection.tenant_id == tenant_id)
-    )
+    filters = [Inspection.id == inspection_id, Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(Inspection.owner_user_id == principal.user_id)
+    inspection = session.scalar(select(Inspection).where(*filters))
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found")
     rows = session.scalars(
@@ -505,9 +527,10 @@ def add_review(
     principal: ReviewsWriteDep,
 ) -> Review:
     tenant_id = principal.tenant_id
-    inspection = session.scalar(
-        select(Inspection).where(Inspection.id == inspection_id, Inspection.tenant_id == tenant_id)
-    )
+    filters = [Inspection.id == inspection_id, Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(Inspection.owner_user_id == principal.user_id)
+    inspection = session.scalar(select(Inspection).where(*filters))
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found")
     review = Review(

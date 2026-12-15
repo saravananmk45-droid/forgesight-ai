@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 450" width="920" height="450">
+  <style>
+    .title { font: 700 15px 'Segoe UI', Arial, sans-serif; fill: #102b35; }
+    .grp-hdr { font: 700 10.5px 'Segoe UI', Arial, sans-serif; fill: #ffffff; letter-spacing: 0.6px; }
+    .tbl { font: 700 10.5px Consolas, monospace; fill: #102b35; }
+    .col { font: 400 9.5px 'Segoe UI', Arial, sans-serif; fill: #455b61; }
+    .tag { font: 700 9px 'Segoe UI', Arial, sans-serif; fill: #1c5c67; }
+    .tag-new { font: 700 9px 'Segoe UI', Arial, sans-serif; fill: #9c332b; }
+  </style>
+  <rect x="0" y="0" width="920" height="450" fill="#ffffff"/>
+  <text x="20" y="28" class="title">ForgeSight AI — Production v2.0 Domain &amp; Data Entity Architecture (PostgreSQL 16 + TimescaleDB)</text>
+
+  <!-- Group 1: IAM & Multi-Tenancy -->
+  <rect x="20" y="48" width="280" height="184" rx="8" fill="#f3f7f8" stroke="#102b35" stroke-width="1.4"/>
+  <rect x="20" y="48" width="280" height="26" rx="8" fill="#102b35"/>
+  <text x="160" y="65" text-anchor="middle" class="grp-hdr">IDENTITY, TENANCY &amp; 7-ROLE RBAC</text>
+  <text x="32" y="92" class="tbl">Tenant</text><text x="145" y="92" class="col">id, name, retention_policy</text>
+  <text x="32" y="112" class="tbl">UserAccount</text><text x="145" y="112" class="col">tenant_id, email, status</text>
+  <text x="32" y="132" class="tbl">ExternalIdentity</text><text x="145" y="132" class="col">keycloak_sub, plant/zone_ids</text>
+  <text x="32" y="152" class="tbl">Role / Permission</text><text x="145" y="152" class="col">7 Keycloak realm roles</text>
+  <text x="32" y="172" class="tbl">UserRoleAssignment</text><text x="145" y="172" class="col">plant_id, zone_id scoping</text>
+  <text x="32" y="192" class="tbl">RevokedSession</text><text x="145" y="192" class="col">jti, expires_at (revocation)</text>
+  <text x="32" y="216" class="tag">Scope: keycloak realm forgesight-prod</text>
+
+  <!-- Group 2: Asset & Edge Topology -->
+  <rect x="320" y="48" width="285" height="184" rx="8" fill="#eef6f4" stroke="#287a70" stroke-width="1.4"/>
+  <rect x="320" y="48" width="285" height="26" rx="8" fill="#287a70"/>
+  <text x="462" y="65" text-anchor="middle" class="grp-hdr">PLANT HIERARCHY &amp; EDGE HARDWARE</text>
+  <text x="332" y="92" class="tbl">Asset</text><text x="455" y="92" class="col">plant-&gt;line-&gt;zone-&gt;machine</text>
+  <text x="332" y="112" class="tbl">CameraStream</text><text x="455" y="112" class="col">rtsp_url, fps, codec, status</text>
+  <text x="332" y="132" class="tbl">ZoneTerminal</text><text x="455" y="132" class="col">zone_id, pa_endpoint, tts_lang</text>
+  <text x="332" y="152" class="tbl">Product / Component</text><text x="455" y="152" class="col">code, variant, revision, dates</text>
+  <text x="332" y="172" class="tbl">ProductionBatch</text><text x="455" y="172" class="col">batch_code, asset_id, status</text>
+  <text x="332" y="192" class="tbl">MaintenanceRecord</text><text x="455" y="192" class="col">category, summary, occurred_at</text>
+  <text x="332" y="216" class="tag-new">v2.0: CameraStream &amp; ZoneTerminal added</text>
+
+  <!-- Group 3: Telemetry & Process Context -->
+  <rect x="625" y="48" width="275" height="184" rx="8" fill="#f4f8f8" stroke="#1c5c67" stroke-width="1.4"/>
+  <rect x="625" y="48" width="275" height="26" rx="8" fill="#1c5c67"/>
+  <text x="762" y="65" text-anchor="middle" class="grp-hdr">PLC / SCADA TELEMETRY (TIMESCALEDB)</text>
+  <text x="637" y="94" class="tbl">ProcessMeasurement</text><text x="637" y="110" class="col">Hypertable on observed_at; value_raw,</text>
+  <text x="637" y="124" class="col">unit, quality_flag, arrival_status</text>
+  <text x="637" y="150" class="tbl">MeasurementAssociation</text><text x="637" y="166" class="col">Links telemetry to inspection with</text>
+  <text x="637" y="180" class="col">operator_asserted / window basis</text>
+  <text x="637" y="216" class="tag">Preserves exact decimal string &amp; TZ</text>
+
+  <!-- Group 4: Multimodal Evidence & Alerts -->
+  <rect x="20" y="250" width="430" height="182" rx="8" fill="#fdf6f5" stroke="#b2453b" stroke-width="1.4"/>
+  <rect x="20" y="250" width="430" height="26" rx="8" fill="#b2453b"/>
+  <text x="235" y="267" text-anchor="middle" class="grp-hdr">MULTIMODAL EVIDENCE VAULT &amp; ALERTING</text>
+  <text x="32" y="294" class="tbl">Inspection</text><text x="180" y="294" class="col">source_track (stream|upload), status, batch_id</text>
+  <text x="32" y="314" class="tbl">MediaArtifact</text><text x="180" y="314" class="col">s3_key, mime, sha256, duration_ms, fps</text>
+  <text x="32" y="334" class="tbl">Prediction</text><text x="180" y="334" class="col">Stage 1 ONNX/CV score, bboxes, runtime</text>
+  <text x="32" y="354" class="tbl">GeminiAnalysis</text><text x="180" y="354" class="col">prompt_ver, schema_ver, category, severity, json</text>
+  <text x="32" y="374" class="tbl">AlertEvent</text><text x="180" y="374" class="col">severity, dedup_key, ack_by, stop_confirmed_at</text>
+  <text x="32" y="394" class="tbl">NotificationDelivery</text><text x="180" y="394" class="col">channel (email|ws_hmi|pa_tts), recipient, latency_ms</text>
+  <text x="32" y="418" class="tag-new">v2.0: MediaArtifact, GeminiAnalysis, AlertEvent, Delivery</text>
+
+  <!-- Group 5: Governance, ML & Intelligence -->
+  <rect x="470" y="250" width="430" height="182" rx="8" fill="#eef6f4" stroke="#102b35" stroke-width="1.4"/>
+  <rect x="470" y="250" width="430" height="26" rx="8" fill="#102b35"/>
+  <text x="685" y="267" text-anchor="middle" class="grp-hdr">GOVERNANCE, ML LINEAGE &amp; 6 INTELLIGENCE PILLARS</text>
+  <text x="482" y="294" class="tbl">Review &amp; Workflow</text><text x="645" y="294" class="col">Human disposition, escalation, SLA</text>
+  <text x="482" y="314" class="tbl">Dataset / ModelVersion</text><text x="645" y="314" class="col">Rights gate, SHA-256, eval metrics</text>
+  <text x="482" y="334" class="tbl">ApprovalRequest</text><text x="645" y="334" class="col">Dual-party SoD (blocks self-approval)</text>
+  <text x="482" y="354" class="tbl">ProcessFingerprint</text><text x="645" y="354" class="col">Visual + telemetry envelope baseline</text>
+  <text x="482" y="374" class="tbl">Forecast / Investigation</text><text x="645" y="374" class="col">Degradation trend &amp; RCA packet</text>
+  <text x="482" y="394" class="tbl">Memory / Adaptive / Sim</text><text x="645" y="394" class="col">Adjudicated memory, sampling, what-if</text>
+  <text x="482" y="418" class="tbl">AuditEvent</text><text x="645" y="418" class="col">Append-only SHA-256 chained ledger</text>
+</svg>

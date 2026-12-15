@@ -19,7 +19,9 @@ def upgrade() -> None:
         sa.Column("name", sa.String(length=200), nullable=False),
         sa.Column("status", sa.String(length=30), nullable=False, server_default="active"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.CheckConstraint("status IN ('active', 'suspended', 'archived')", name="ck_tenant_status"),
+        sa.CheckConstraint(
+            "status IN ('active', 'suspended', 'archived')", name="ck_tenant_status"
+        ),
         sa.PrimaryKeyConstraint("id"),
     )
 
@@ -453,7 +455,9 @@ def upgrade() -> None:
         sa.Column("status", sa.String(length=30), nullable=False, server_default="draft"),
         sa.Column("created_by", sa.String(length=200), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.CheckConstraint("status IN ('draft', 'approved', 'retired')", name="ck_fingerprint_status"),
+        sa.CheckConstraint(
+            "status IN ('draft', 'approved', 'retired')", name="ck_fingerprint_status"
+        ),
         sa.ForeignKeyConstraint(["asset_id"], ["assets.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("id"),

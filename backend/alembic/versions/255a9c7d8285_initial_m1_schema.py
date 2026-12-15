@@ -4,16 +4,16 @@ Revision ID: 255a9c7d8285
 Revises: 
 Create Date: 2026-12-10 22:04:14.338381
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 revision: str = '255a9c7d8285'
-down_revision: Union[str, None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -39,7 +39,9 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_audit_events_tenant_id'), 'audit_events', ['tenant_id'], unique=False)
-    op.create_index('ix_audit_tenant_created', 'audit_events', ['tenant_id', 'created_at'], unique=False)
+    op.create_index(
+        'ix_audit_tenant_created', 'audit_events', ['tenant_id', 'created_at'], unique=False
+    )
     op.create_table('inspections',
     sa.Column('id', sa.String(length=36), nullable=False),
     sa.Column('tenant_id', sa.String(length=100), nullable=False),
@@ -57,7 +59,9 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('tenant_id', 'asset_id', 'source_id', name='uq_inspection_source_per_asset')
     )
-    op.create_index('ix_inspection_tenant_created', 'inspections', ['tenant_id', 'created_at'], unique=False)
+    op.create_index(
+        'ix_inspection_tenant_created', 'inspections', ['tenant_id', 'created_at'], unique=False
+    )
     op.create_index(op.f('ix_inspections_tenant_id'), 'inspections', ['tenant_id'], unique=False)
     op.create_table('predictions',
     sa.Column('id', sa.String(length=36), nullable=False),

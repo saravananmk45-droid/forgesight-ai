@@ -6,32 +6,69 @@ import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from sqlalchemy import delete, select, text
+from sqlalchemy import Exists, and_, delete, exists, func, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
 from forgesight.config import Settings
 from forgesight.models import (
+    AIModel,
+    Asset,
     AuditEvent,
+    Dataset,
+    Inspection,
+    OtpLockout,
+    QualityMemoryEntry,
+    Review,
     RevokedSession,
     Role,
     Tenant,
     UserAccount,
     UserRoleAssignment,
+    WorkflowExecution,
 )
-from forgesight.oidc import JWKSCache, resolve_or_provision_oidc_user, verify_oidc_jwt
+from forgesight.oidc import (
+    JWKSCache,
+    resolve_effective_tenant,
+    resolve_or_provision_oidc_user,
+    verify_oidc_jwt,
+)
+from forgesight.otp import (
+    ensure_account_not_otp_locked,
+    get_or_create_otp_config,
+    issue_email_otp_challenge,
+    mask_email,
+    resend_email_otp_challenge,
+    verify_credentials_with_keycloak,
+    verify_email_otp_challenge,
+)
 from forgesight.rbac import BOOTSTRAP_ROLES, ROLE_PERMISSIONS, ensure_tenant_and_rbac
 from forgesight.routers.deps import (
     PrincipalDep,
     SessionDep,
+    SuperAdminDep,
     TenantsManageDep,
     UsersManageDep,
 )
 from forgesight.schemas import (
+    EmailOtpLoginStartRequest,
+    EmailOtpLoginStartResponse,
+    EmailOtpResendRequest,
+    EmailOtpVerifyRequest,
     LoginRequest,
+    OtpConfigRead,
+    OtpConfigUpdate,
+    OtpLockoutRead,
+    OtpPolicyBundleRead,
+    PlatformActivityRead,
+    PlatformOverviewRead,
     RoleRead,
+    RoleSummaryRead,
     TenantCreate,
+    TenantDrilldownRead,
+    TenantDrilldownUserRead,
     TenantRead,
+    TenantSummaryRead,
     UserCreate,
     UserRead,
     UserStatusUpdate,
@@ -84,10 +121,10 @@ def health(request: Request, session: SessionDep) -> dict[str, str]:
 @router.post("/auth/login")
 def login(payload: LoginRequest, request: Request, response: Response) -> dict[str, str]:
     settings: Settings = request.app.state.settings
-    if settings.auth_mode == "keycloak":
+    if settings.auth_mode != "local":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Local credential login is disabled; sign in with Keycloak",
+            detail="Keycloak email and OTP authentication is required",
         )
     rate_limiter: LoginRateLimiter = request.app.state.rate_limiter
     client_host = request.client.host if request.client else "unknown"
@@ -363,6 +400,321 @@ def logout(
     return {"status": "logged_out"}
 
 
+@router.post("/auth/login/start", response_model=EmailOtpLoginStartResponse)
+def login_email_otp_start(
+    payload: EmailOtpLoginStartRequest, request: Request, session: SessionDep
+) -> EmailOtpLoginStartResponse:
+    settings: Settings = request.app.state.settings
+    if settings.auth_mode not in {"hybrid", "keycloak"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Keycloak Email OTP authentication is disabled in local auth mode",
+        )
+
+    normalized_email = payload.email.strip().lower()
+    rate_limiter: LoginRateLimiter = request.app.state.rate_limiter
+    client_host = request.client.host if request.client else "unknown"
+    rate_key = f"{client_host}:{normalized_email}"
+    rate_limiter.check(
+        rate_key,
+        max_attempts=settings.auth_rate_limit_max_attempts,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+    )
+
+    config = get_or_create_otp_config(session)
+    ensure_account_not_otp_locked(
+        session,
+        email=normalized_email,
+        config=config,
+        now=datetime.now(UTC),
+    )
+
+    try:
+        kc_result = verify_credentials_with_keycloak(
+            normalized_email,
+            payload.password,
+            settings,
+            verifier_override=getattr(request.app.state, "keycloak_verifier", None),
+        )
+    except HTTPException as exc:
+        if exc.status_code in {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN}:
+            rate_limiter.record_failure(
+                rate_key, window_seconds=settings.auth_rate_limit_window_seconds
+            )
+            try:
+                ensure_tenant_and_rbac(session, settings.tenant_id)
+                session.add(
+                    AuditEvent(
+                        tenant_id=settings.tenant_id,
+                        actor=normalized_email[:200],
+                        action="auth.login.failed",
+                        target_id=str(exc.detail)[:100],
+                    )
+                )
+                session.commit()
+            except SQLAlchemyError:
+                session.rollback()
+        raise
+
+    claims = kc_result.claims
+    effective_tenant_id = resolve_effective_tenant(
+        session, claims=claims, configured_tenant_id=settings.tenant_id
+    )
+    if payload.scope == "admin" and "platform_super_admin" not in claims.roles:
+        session.add(
+            AuditEvent(
+                tenant_id=effective_tenant_id,
+                actor=claims.email,
+                action="auth.admin.denied",
+                target_id="/admin",
+            )
+        )
+        session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin role is required to sign in at /admin",
+        )
+
+    challenge, active_config = issue_email_otp_challenge(
+        session,
+        claims=claims,
+        effective_tenant_id=effective_tenant_id,
+        login_scope=payload.scope,
+        settings=settings,
+        sender_override=getattr(request.app.state, "otp_sender", None),
+    )
+    session.add(
+        AuditEvent(
+            tenant_id=effective_tenant_id,
+            actor=claims.email,
+            action="auth.otp.sent",
+            target_id=challenge.id,
+        )
+    )
+    session.commit()
+    return EmailOtpLoginStartResponse(
+        status="otp_required",
+        challenge_id=challenge.id,
+        masked_email=mask_email(claims.email),
+        expires_in_seconds=active_config.otp_expiry_seconds,
+        resend_cooldown_seconds=active_config.resend_cooldown_seconds,
+        max_attempts=active_config.max_verification_attempts,
+    )
+
+
+@router.post("/auth/login/resend-otp", response_model=EmailOtpLoginStartResponse)
+def login_email_otp_resend(
+    payload: EmailOtpResendRequest, request: Request, session: SessionDep
+) -> EmailOtpLoginStartResponse:
+    settings: Settings = request.app.state.settings
+    if settings.auth_mode not in {"hybrid", "keycloak"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Keycloak Email OTP authentication is disabled in local auth mode",
+        )
+    challenge, active_config = resend_email_otp_challenge(
+        session,
+        challenge_id=payload.challenge_id,
+        login_scope=payload.scope,
+        settings=settings,
+        sender_override=getattr(request.app.state, "otp_sender", None),
+    )
+    session.add(
+        AuditEvent(
+            tenant_id=challenge.tenant_id,
+            actor=challenge.email,
+            action="auth.otp.resent",
+            target_id=challenge.id,
+        )
+    )
+    session.commit()
+    return EmailOtpLoginStartResponse(
+        status="otp_required",
+        challenge_id=challenge.id,
+        masked_email=mask_email(challenge.email),
+        expires_in_seconds=active_config.otp_expiry_seconds,
+        resend_cooldown_seconds=active_config.resend_cooldown_seconds,
+        max_attempts=active_config.max_verification_attempts,
+    )
+
+
+@router.post("/auth/login/verify-otp")
+def login_email_otp_verify(
+    payload: EmailOtpVerifyRequest,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+) -> dict[str, object]:
+    settings: Settings = request.app.state.settings
+    if settings.auth_mode not in {"hybrid", "keycloak"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Keycloak Email OTP authentication is disabled in local auth mode",
+        )
+    claims = verify_email_otp_challenge(
+        session,
+        challenge_id=payload.challenge_id,
+        otp_code=payload.otp_code,
+        login_scope=payload.scope,
+        settings=settings,
+    )
+    if payload.scope == "admin" and "platform_super_admin" not in claims.roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin role is required to sign in at /admin",
+        )
+
+    user, db_roles, _permissions, resolved_tenant_id = resolve_or_provision_oidc_user(
+        session,
+        claims=claims,
+        configured_tenant_id=settings.tenant_id,
+    )
+    if payload.scope == "admin" and "platform_super_admin" not in db_roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin role is required to sign in at /admin",
+        )
+
+    session.execute(
+        delete(RevokedSession).where(RevokedSession.expires_at <= datetime.now(UTC))
+    )
+    session.add(
+        AuditEvent(
+            tenant_id=resolved_tenant_id,
+            actor=user.username,
+            action="auth.otp.verified",
+            target_id=user.id,
+        )
+    )
+    session.commit()
+
+    rate_limiter: LoginRateLimiter = request.app.state.rate_limiter
+    client_host = request.client.host if request.client else "unknown"
+    rate_limiter.reset(f"{client_host}:{claims.email}")
+
+    session_token, csrf_token = issue_session(
+        settings,
+        subject=user.username,
+        user_id=user.id,
+        tenant_id=resolved_tenant_id,
+        roles=db_roles,
+    )
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=session_token,
+        httponly=True,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=8 * 60 * 60,
+        path="/",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=csrf_token,
+        httponly=False,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=8 * 60 * 60,
+        path="/",
+    )
+    return {
+        "status": "authenticated",
+        "actor": user.username,
+        "tenant_id": resolved_tenant_id,
+        "roles": list(db_roles),
+    }
+
+
+def _build_otp_policy_bundle(session: SessionDep) -> OtpPolicyBundleRead:
+    cfg = get_or_create_otp_config(session)
+    now = datetime.now(UTC)
+    lockouts = list(
+        session.scalars(
+            select(OtpLockout)
+            .where(OtpLockout.locked_until.is_not(None))
+            .order_by(OtpLockout.updated_at.desc())
+        ).all()
+    )
+    active = [
+        row
+        for row in lockouts
+        if row.locked_until is not None
+        and (
+            not cfg.auto_unlock_enabled
+            or (
+                row.locked_until.replace(tzinfo=UTC)
+                if row.locked_until.tzinfo is None
+                else row.locked_until
+            )
+            > now
+        )
+    ]
+    return OtpPolicyBundleRead(
+        config=OtpConfigRead.model_validate(cfg),
+        active_lockouts=[OtpLockoutRead.model_validate(row) for row in active],
+    )
+
+
+@router.get("/auth/otp-config", response_model=OtpPolicyBundleRead)
+def get_otp_config(session: SessionDep, _principal: SuperAdminDep) -> OtpPolicyBundleRead:
+    bundle = _build_otp_policy_bundle(session)
+    session.commit()
+    return bundle
+
+
+@router.put("/auth/otp-config", response_model=OtpPolicyBundleRead)
+def update_otp_config(
+    payload: OtpConfigUpdate, session: SessionDep, principal: SuperAdminDep
+) -> OtpPolicyBundleRead:
+    cfg = get_or_create_otp_config(session)
+    cfg.otp_expiry_seconds = payload.otp_expiry_seconds
+    cfg.resend_cooldown_seconds = payload.resend_cooldown_seconds
+    cfg.max_verification_attempts = payload.max_verification_attempts
+    cfg.lockout_duration_seconds = payload.lockout_duration_seconds
+    cfg.auto_unlock_enabled = payload.auto_unlock_enabled
+    cfg.updated_by = principal.actor
+    cfg.updated_at = datetime.now(UTC)
+    session.add(
+        AuditEvent(
+            tenant_id=principal.tenant_id,
+            actor=principal.actor,
+            action="auth.otp_config.updated",
+            target_id="default",
+        )
+    )
+    session.commit()
+    return _build_otp_policy_bundle(session)
+
+
+@router.post("/auth/otp-lockouts/{email}/unlock", response_model=OtpLockoutRead)
+def unlock_otp_lockout(
+    email: str, session: SessionDep, principal: SuperAdminDep
+) -> OtpLockoutRead:
+    normalized = email.strip().lower()
+    lockout = session.get(OtpLockout, normalized)
+    if lockout is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No lockout record found for that account",
+        )
+    now = datetime.now(UTC)
+    lockout.locked_until = None
+    lockout.failed_attempts_total = 0
+    lockout.unlocked_by = principal.actor
+    lockout.unlocked_at = now
+    session.add(
+        AuditEvent(
+            tenant_id=principal.tenant_id,
+            actor=principal.actor,
+            action="auth.otp.unlocked_by_admin",
+            target_id=normalized[:100],
+        )
+    )
+    session.commit()
+    session.refresh(lockout)
+    return OtpLockoutRead.model_validate(lockout)
+
+
 @router.get("/auth/session")
 def session_status(principal: PrincipalDep) -> dict[str, object]:
     return {
@@ -543,3 +895,296 @@ def create_tenant(
         ) from exc
     session.refresh(tenant)
     return tenant
+
+
+def _closing_review_subquery() -> Exists:
+    return exists(
+        select(Review.id).where(
+            and_(
+                Review.inspection_id == Inspection.id,
+                Review.disposition.in_(("confirmed_defect", "false_positive")),
+            )
+        )
+    )
+
+
+def _compute_tenant_summary(session: SessionDep, tenant: Tenant) -> TenantSummaryRead:
+    tid = tenant.id
+    user_count = int(
+        session.scalar(
+            select(func.count()).select_from(UserAccount).where(UserAccount.tenant_id == tid)
+        )
+        or 0
+    )
+    active_user_count = int(
+        session.scalar(
+            select(func.count())
+            .select_from(UserAccount)
+            .where(UserAccount.tenant_id == tid, UserAccount.status == "active")
+        )
+        or 0
+    )
+    asset_count = int(
+        session.scalar(select(func.count()).select_from(Asset).where(Asset.tenant_id == tid)) or 0
+    )
+    inspection_count = int(
+        session.scalar(
+            select(func.count()).select_from(Inspection).where(Inspection.tenant_id == tid)
+        )
+        or 0
+    )
+    anomaly_count = int(
+        session.scalar(
+            select(func.count())
+            .select_from(Inspection)
+            .where(Inspection.tenant_id == tid, Inspection.status == "anomaly_review")
+        )
+        or 0
+    )
+    unresolved = int(
+        session.scalar(
+            select(func.count())
+            .select_from(Inspection)
+            .where(
+                Inspection.tenant_id == tid,
+                Inspection.status != "normal_pattern_review",
+                ~_closing_review_subquery(),
+            )
+        )
+        or 0
+    )
+    review_count = int(
+        session.scalar(
+            select(func.count())
+            .select_from(Review)
+            .join(Inspection, Inspection.id == Review.inspection_id)
+            .where(Inspection.tenant_id == tid)
+        )
+        or 0
+    )
+    open_workflows = int(
+        session.scalar(
+            select(func.count())
+            .select_from(WorkflowExecution)
+            .where(
+                WorkflowExecution.tenant_id == tid,
+                WorkflowExecution.status.notin_(("closed", "rejected")),
+            )
+        )
+        or 0
+    )
+    dataset_count = int(
+        session.scalar(select(func.count()).select_from(Dataset).where(Dataset.tenant_id == tid))
+        or 0
+    )
+    model_count = int(
+        session.scalar(select(func.count()).select_from(AIModel).where(AIModel.tenant_id == tid))
+        or 0
+    )
+    qm_count = int(
+        session.scalar(
+            select(func.count())
+            .select_from(QualityMemoryEntry)
+            .where(QualityMemoryEntry.tenant_id == tid)
+        )
+        or 0
+    )
+    anomaly_rate = round((anomaly_count / inspection_count) * 100.0, 1) if inspection_count else 0.0
+    return TenantSummaryRead(
+        tenant_id=tid,
+        tenant_name=tenant.name,
+        status=tenant.status,
+        created_at=tenant.created_at,
+        user_count=user_count,
+        active_user_count=active_user_count,
+        asset_count=asset_count,
+        inspection_count=inspection_count,
+        anomaly_count=anomaly_count,
+        unresolved_inspections=unresolved,
+        review_count=review_count,
+        open_workflows=open_workflows,
+        dataset_count=dataset_count,
+        model_count=model_count,
+        quality_memory_count=qm_count,
+        anomaly_rate=anomaly_rate,
+    )
+
+
+@router.get("/admin/overview", response_model=PlatformOverviewRead)
+def admin_global_overview(
+    session: SessionDep, principal: SuperAdminDep
+) -> PlatformOverviewRead:
+    ensure_tenant_and_rbac(session, principal.tenant_id)
+    tenants = list(session.scalars(select(Tenant).order_by(Tenant.created_at.asc())).all())
+    tenant_summaries = [_compute_tenant_summary(session, tenant) for tenant in tenants]
+
+    all_users = (
+        session.scalars(
+            select(UserAccount).options(
+                joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role)
+            )
+        )
+        .unique()
+        .all()
+    )
+    roles = list(session.scalars(select(Role).order_by(Role.name.asc())).all())
+    role_summaries: list[RoleSummaryRead] = []
+    for role in roles:
+        matched_users = [
+            u for u in all_users if any(a.role.name == role.name for a in u.role_assignments)
+        ]
+        role_summaries.append(
+            RoleSummaryRead(
+                role_name=role.name,
+                description=role.description,
+                user_count=len(matched_users),
+                active_user_count=sum(1 for u in matched_users if u.status == "active"),
+                tenant_count=len({u.tenant_id for u in matched_users}),
+            )
+        )
+
+    session.add(
+        AuditEvent(
+            tenant_id=principal.tenant_id,
+            actor=principal.actor,
+            action="admin.global_overview.viewed",
+            target_id="platform",
+        )
+    )
+    session.commit()
+
+    recent_events = list(
+        session.scalars(select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(25)).all()
+    )
+    return PlatformOverviewRead(
+        total_tenants=len(tenants),
+        active_tenants=sum(1 for t in tenants if t.status == "active"),
+        total_users=len(all_users),
+        active_users=sum(1 for u in all_users if u.status == "active"),
+        disabled_users=sum(1 for u in all_users if u.status != "active"),
+        total_assets=sum(s.asset_count for s in tenant_summaries),
+        total_inspections=sum(s.inspection_count for s in tenant_summaries),
+        unresolved_inspections=sum(s.unresolved_inspections for s in tenant_summaries),
+        total_reviews=sum(s.review_count for s in tenant_summaries),
+        open_workflows=sum(s.open_workflows for s in tenant_summaries),
+        total_datasets=sum(s.dataset_count for s in tenant_summaries),
+        total_models=sum(s.model_count for s in tenant_summaries),
+        total_quality_memory_entries=sum(s.quality_memory_count for s in tenant_summaries),
+        role_summaries=role_summaries,
+        tenant_summaries=tenant_summaries,
+        recent_activity=[
+            PlatformActivityRead(
+                id=ev.id,
+                tenant_id=ev.tenant_id,
+                actor=ev.actor,
+                action=ev.action,
+                target_id=ev.target_id,
+                created_at=ev.created_at,
+            )
+            for ev in recent_events
+        ],
+    )
+
+
+@router.get("/admin/users", response_model=list[UserRead])
+def admin_list_all_users(session: SessionDep, _principal: SuperAdminDep) -> list[UserRead]:
+    users = (
+        session.scalars(
+            select(UserAccount)
+            .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
+            .order_by(UserAccount.tenant_id.asc(), UserAccount.username.asc())
+        )
+        .unique()
+        .all()
+    )
+    return [_user_read(user) for user in users]
+
+
+@router.get("/admin/tenants/{tenant_id}/summary", response_model=TenantDrilldownRead)
+def admin_tenant_drilldown(
+    tenant_id: str, session: SessionDep, principal: SuperAdminDep
+) -> TenantDrilldownRead:
+    tenant = session.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    summary = _compute_tenant_summary(session, tenant)
+    status_rows = session.execute(
+        select(Inspection.status, func.count())
+        .where(Inspection.tenant_id == tenant_id)
+        .group_by(Inspection.status)
+    ).all()
+    by_inspection_status = {str(st): int(cnt) for st, cnt in status_rows}
+
+    review_rows = session.execute(
+        select(Review.disposition, func.count())
+        .join(Inspection, Inspection.id == Review.inspection_id)
+        .where(Inspection.tenant_id == tenant_id)
+        .group_by(Review.disposition)
+    ).all()
+    reviews_by_disposition = {str(disp): int(cnt) for disp, cnt in review_rows}
+
+    users = (
+        session.scalars(
+            select(UserAccount)
+            .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
+            .where(UserAccount.tenant_id == tenant_id)
+            .order_by(UserAccount.username.asc())
+        )
+        .unique()
+        .all()
+    )
+    role_counts: dict[str, int] = {}
+    drilldown_users: list[TenantDrilldownUserRead] = []
+    for u in users:
+        user_roles = sorted({a.role.name for a in u.role_assignments})
+        for rname in user_roles:
+            role_counts[rname] = role_counts.get(rname, 0) + 1
+        drilldown_users.append(
+            TenantDrilldownUserRead(
+                id=u.id,
+                username=u.username,
+                email=u.email,
+                display_name=u.display_name,
+                status=u.status,
+                roles=user_roles,
+                created_at=u.created_at,
+            )
+        )
+
+    session.add(
+        AuditEvent(
+            tenant_id=principal.tenant_id,
+            actor=principal.actor,
+            action="admin.tenant_summary.viewed",
+            target_id=tenant_id[:100],
+        )
+    )
+    session.commit()
+
+    recent_events = list(
+        session.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.tenant_id == tenant_id)
+            .order_by(AuditEvent.created_at.desc())
+            .limit(20)
+        ).all()
+    )
+    return TenantDrilldownRead(
+        summary=summary,
+        by_inspection_status=by_inspection_status,
+        reviews_by_disposition=reviews_by_disposition,
+        role_counts=role_counts,
+        users=drilldown_users,
+        recent_activity=[
+            PlatformActivityRead(
+                id=ev.id,
+                tenant_id=ev.tenant_id,
+                actor=ev.actor,
+                action=ev.action,
+                target_id=ev.target_id,
+                created_at=ev.created_at,
+            )
+            for ev in recent_events
+        ],
+    )

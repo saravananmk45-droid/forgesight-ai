@@ -273,11 +273,10 @@ def list_measurement_associations(
     principal: InspectionsReadDep,
 ) -> list[ProcessMeasurementAssociationRead]:
     tenant_id = principal.tenant_id
-    inspection = session.scalar(
-        select(Inspection).where(
-            Inspection.id == inspection_id, Inspection.tenant_id == tenant_id
-        )
-    )
+    insp_filters = [Inspection.id == inspection_id, Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        insp_filters.append(Inspection.owner_user_id == principal.user_id)
+    inspection = session.scalar(select(Inspection).where(*insp_filters))
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found")
     rows = session.scalars(
@@ -329,11 +328,10 @@ def create_measurement_association(
     principal: AssociationsWriteDep,
 ) -> ProcessMeasurementAssociationRead:
     tenant_id = principal.tenant_id
-    inspection = session.scalar(
-        select(Inspection).where(
-            Inspection.id == inspection_id, Inspection.tenant_id == tenant_id
-        )
-    )
+    insp_filters = [Inspection.id == inspection_id, Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        insp_filters.append(Inspection.owner_user_id == principal.user_id)
+    inspection = session.scalar(select(Inspection).where(*insp_filters))
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found")
     measurement = session.scalar(
@@ -500,6 +498,15 @@ def retract_measurement_association(
     principal: AssociationsWriteDep,
 ) -> ProcessMeasurementAssociationRead:
     tenant_id = principal.tenant_id
+    assoc_filters = [
+        ProcessMeasurementAssociation.id == association_id,
+        ProcessMeasurementAssociation.inspection_id == inspection_id,
+        ProcessMeasurementAssociation.tenant_id == tenant_id,
+        Inspection.tenant_id == tenant_id,
+        ProcessMeasurement.tenant_id == tenant_id,
+    ]
+    if not principal.has_tenant_oversight:
+        assoc_filters.append(Inspection.owner_user_id == principal.user_id)
     association = session.scalar(
         select(ProcessMeasurementAssociation)
         .join(
@@ -515,13 +522,7 @@ def retract_measurement_association(
                 ProcessMeasurement.asset
             )
         )
-        .where(
-            ProcessMeasurementAssociation.id == association_id,
-            ProcessMeasurementAssociation.inspection_id == inspection_id,
-            ProcessMeasurementAssociation.tenant_id == tenant_id,
-            Inspection.tenant_id == tenant_id,
-            ProcessMeasurement.tenant_id == tenant_id,
-        )
+        .where(*assoc_filters)
     )
     if association is None:
         raise HTTPException(status_code=404, detail="Measurement association not found")

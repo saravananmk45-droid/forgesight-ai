@@ -237,22 +237,39 @@ def main() -> int:
             raise RuntimeError(f"Failed updating realm {REALM_NAME}: {upd_status} {upd_body}")
         print(f"REALM_UPDATED={REALM_NAME}")
 
-    # Enable CONFIGURE_TOTP required action (defaultAction=True) for MFA enrollment
+    # Disable CONFIGURE_TOTP as default required action because ForgeSight uses Email OTP MFA
     totp_status, totp_data = _http_json(
         "GET",
         f"{KC_BASE}/admin/realms/{REALM_NAME}/authentication/required-actions/CONFIGURE_TOTP",
         token=admin_token,
     )
     if totp_status == 200 and isinstance(totp_data, dict):
-        totp_data["enabled"] = True
-        totp_data["defaultAction"] = True
+        totp_data["enabled"] = False
+        totp_data["defaultAction"] = False
         _http_json(
             "PUT",
             f"{KC_BASE}/admin/realms/{REALM_NAME}/authentication/required-actions/CONFIGURE_TOTP",
             token=admin_token,
             payload=totp_data,
         )
-        print("TOTP_REQUIRED_ACTION=ENABLED_DEFAULT")
+        print("TOTP_REQUIRED_ACTION=DISABLED_FOR_EMAIL_OTP")
+
+    _, realm_users = _http_json(
+        "GET",
+        f"{KC_BASE}/admin/realms/{REALM_NAME}/users?max=200",
+        token=admin_token,
+    )
+    if isinstance(realm_users, list):
+        for r_user in realm_users:
+            actions = r_user.get("requiredActions") or []
+            if "CONFIGURE_TOTP" in actions:
+                r_user["requiredActions"] = [a for a in actions if a != "CONFIGURE_TOTP"]
+                _http_json(
+                    "PUT",
+                    f"{KC_BASE}/admin/realms/{REALM_NAME}/users/{r_user['id']}",
+                    token=admin_token,
+                    payload=r_user,
+                )
 
     # 3. Create canonical ForgeSight realm roles and remove any deprecated placeholder names
     for obsolete_role in ("tenant_admin", "inspector", "process_engineer", "ml_engineer"):

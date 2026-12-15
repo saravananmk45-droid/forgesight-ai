@@ -17,6 +17,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from forgesight.api import create_app
@@ -79,8 +80,9 @@ class EphemeralJWKSServer:
 
     @property
     def jwks_url(self) -> str:
-        host, port = self._server.server_address
-        return f"http://{host}:{port}/jwks"
+        addr = self._server.server_address
+        host = addr[0].decode("ascii") if isinstance(addr[0], bytes) else addr[0]
+        return f"http://{host}:{addr[1]}/jwks"
 
     def start(self) -> None:
         self._thread.start()
@@ -101,7 +103,7 @@ def _oidc_client(
     settings = Settings(
         app_env="development",
         app_debug=False,
-        app_api_key="test-oidc-secret-value-at-least-32-chars",
+        app_api_key=SecretStr("test-oidc-secret-value-at-least-32-chars"),
         tenant_id="default",
         database_url=f"sqlite:///{tmp_path / 'oidc.db'}",
         storage_path=tmp_path / "storage",
@@ -207,7 +209,7 @@ def test_oidc_session_exchange_sets_httponly_cookie_and_revokes_on_logout(
         assert session_resp.status_code == 200
         assert session_resp.json()["actor"] == "qe.alice@forgesight.local"
 
-        csrf = client.cookies.get("forgesight_csrf", "")
+        csrf = client.cookies.get("forgesight_csrf") or ""
         logout_resp = client.post("/api/v1/auth/logout", headers={"X-ForgeSight-CSRF": csrf})
         assert logout_resp.status_code == 200
 

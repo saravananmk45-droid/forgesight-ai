@@ -7,6 +7,7 @@ import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.exc import IntegrityError
 
@@ -44,7 +45,7 @@ def _migrated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tenant_i
     alembic_cfg = Config(str(Path(__file__).parents[1] / "alembic.ini"))
     command.upgrade(alembic_cfg, "head")
     return Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id=tenant_id,
         database_url=db_url,
         storage_path=tmp_path / f"storage-{tenant_id}",
@@ -105,7 +106,7 @@ def _png_bytes() -> bytes:
 def test_default_startup_does_not_implicitly_create_schema(tmp_path: Path) -> None:
     db_path = tmp_path / "empty.sqlite3"
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="test-tenant",
         database_url=f"sqlite:///{db_path.as_posix()}",
         storage_path=tmp_path / "storage",
@@ -125,7 +126,7 @@ def test_default_startup_does_not_implicitly_create_schema(tmp_path: Path) -> No
 def test_production_rejects_auto_create_schema() -> None:
     with pytest.raises(ValueError, match="AUTO_CREATE_SCHEMA must be false in production"):
         Settings(
-            app_api_key=TEST_KEY,
+            app_api_key=SecretStr(TEST_KEY),
             app_env="production",
             auto_create_schema=True,
             database_url="postgresql+psycopg://app:secret@db.example/forgesight?sslmode=require",
@@ -208,7 +209,7 @@ def test_scrypt_password_hashing_and_user_rbac_and_audit_actor(
             json={"username": "admin.bob", "password": "BobPassword123!"},
         )
         assert res.status_code == 200
-        client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME, "")
+        client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME) or ""
         session_info = client.get("/api/v1/auth/session").json()
         assert session_info["actor"] == "admin.bob"
         assert "factory_admin" in session_info["roles"]
@@ -237,7 +238,7 @@ def test_scrypt_password_hashing_and_user_rbac_and_audit_actor(
             json={"username": "op.alice", "password": "AlicePassword123!"},
         )
         assert res_op.status_code == 200
-        client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME, "")
+        client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME) or ""
         denied_asset = client.post(
             "/api/v1/assets",
             json={"external_id": "WS-2", "name": "Unauthorized"},
@@ -263,7 +264,7 @@ def test_scrypt_password_hashing_and_user_rbac_and_audit_actor(
             json={"username": "auditor.eve", "password": "EvePassword123!"},
         )
         assert res_aud.status_code == 200
-        client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME, "")
+        client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME) or ""
         denied_review = client.post(
             f"/api/v1/inspections/{upload.json()['id']}/reviews",
             json={"disposition": "inconclusive", "reason": "Auditor cannot review"},

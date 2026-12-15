@@ -142,7 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=app.state.settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Content-Type", "X-ForgeSight-CSRF", "Authorization"],
     )
 
@@ -186,6 +186,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "429": "Too many failed OIDC authentication attempts",
                 "503": "Keycloak JWKS or authentication database is unavailable",
             },
+            ("/api/v1/auth/login/start", "post"): {
+                "401": "Invalid email or password",
+                "403": (
+                    "Auth mode disabled, unverified email, or missing Super Admin role for /admin"
+                ),
+                "423": "Account locked due to failed login or OTP attempts",
+                "429": "Too many login attempts or OTP resend cooldown active",
+                "503": "Keycloak credential service or SMTP delivery is unavailable",
+            },
+            ("/api/v1/auth/login/resend-otp", "post"): {
+                "400": "Challenge was replaced or invalidated",
+                "403": "Keycloak Email OTP mode is disabled",
+                "404": "Verification challenge was not found or expired",
+                "423": "Account OTP authentication is locked",
+                "429": "Resend cooldown active",
+                "503": "SMTP delivery is unavailable",
+            },
+            ("/api/v1/auth/login/verify-otp", "post"): {
+                "401": "Incorrect, expired, or already-used OTP code",
+                "403": "Keycloak Email OTP mode disabled or missing Super Admin role for /admin",
+                "423": "Maximum OTP attempts exceeded; account locked",
+                "503": "Authentication database is unavailable",
+            },
+            ("/api/v1/auth/otp-lockouts/{email}/unlock", "post"): {
+                "404": "No OTP lockout record found for that account",
+            },
             ("/api/v1/users", "post"): {
                 "409": "Username or email already exists in the tenant",
             },
@@ -194,6 +220,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
             ("/api/v1/tenants", "post"): {
                 "409": "Tenant ID or name already exists",
+            },
+            ("/api/v1/admin/tenants/{tenant_id}/summary", "get"): {
+                "404": "Tenant was not found",
             },
             ("/api/v1/assets", "post"): {
                 "409": "An asset with this scoped identifier already exists",

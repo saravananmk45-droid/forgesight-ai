@@ -23,6 +23,7 @@ const env = {
   APP_API_KEY: 'playwright-local-test-key-0123456789abcdef',
   APP_ENV: 'development',
   APP_DEBUG: 'false',
+  AUTH_MODE: 'local',
   AUTO_CREATE_SCHEMA: 'false',
   ALLOWED_ORIGINS: 'http://127.0.0.1:4173,http://localhost:5173',
   DATABASE_URL: `sqlite:///${testDbPath}`,

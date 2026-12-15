@@ -349,6 +349,7 @@ class Dataset(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     domain_stage: Mapped[str] = mapped_column(String(60), nullable=False, default="benchmark")
     description: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -410,6 +411,7 @@ class AIModel(Base):
     )
     product_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
     description: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -557,6 +559,7 @@ class Inspection(Base):
     image_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     image_width: Mapped[int] = mapped_column(Integer, nullable=False)
     image_height: Mapped[int] = mapped_column(Integer, nullable=False)
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(40), nullable=False, default="not_evaluated")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -658,6 +661,7 @@ class WorkflowExecution(Base):
         ForeignKey("user_accounts.id", ondelete="SET NULL"), nullable=True
     )
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -745,6 +749,7 @@ class ProcessFingerprint(Base):
     artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     sample_count: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -764,6 +769,7 @@ class InvestigationPacket(Base):
     summary_json: Mapped[str] = mapped_column(Text, nullable=False)
     candidate_factors_json: Mapped[str] = mapped_column(Text, nullable=False)
     epistemic_notice: Mapped[str] = mapped_column(String(500), nullable=False)
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -830,6 +836,7 @@ class QualityForecast(Base):
     risk_band: Mapped[str] = mapped_column(String(30), nullable=False, default="unknown")
     summary_json: Mapped[str] = mapped_column(Text, nullable=False)
     epistemic_notice: Mapped[str] = mapped_column(String(500), nullable=False)
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -863,6 +870,7 @@ class AdaptiveInspectionPlan(Base):
     rationale: Mapped[str] = mapped_column(String(1000), nullable=False)
     evidence_json: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="proposed")
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     proposed_by: Mapped[str] = mapped_column(String(200), nullable=False)
     approved_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -886,6 +894,7 @@ class SimulationRun(Base):
     inputs_json: Mapped[str] = mapped_column(Text, nullable=False)
     outputs_json: Mapped[str] = mapped_column(Text, nullable=False)
     uncertainty_notice: Mapped[str] = mapped_column(String(500), nullable=False)
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -917,4 +926,88 @@ class RevokedSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class OtpConfiguration(Base):
+    """Dynamic Super Admin configuration for Email OTP expiry, cooldown, attempts, and lockout."""
+
+    __tablename__ = "otp_configurations"
+    __table_args__ = (
+        CheckConstraint(
+            "otp_expiry_seconds >= 60 AND otp_expiry_seconds <= 1800",
+            name="ck_otp_config_expiry_bounds",
+        ),
+        CheckConstraint(
+            "resend_cooldown_seconds >= 15 AND resend_cooldown_seconds <= 600",
+            name="ck_otp_config_cooldown_bounds",
+        ),
+        CheckConstraint(
+            "max_verification_attempts >= 1 AND max_verification_attempts <= 10",
+            name="ck_otp_config_attempts_bounds",
+        ),
+        CheckConstraint(
+            "lockout_duration_seconds >= 60 AND lockout_duration_seconds <= 604800",
+            name="ck_otp_config_lockout_bounds",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default="default")
+    otp_expiry_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=300)
+    resend_cooldown_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    max_verification_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    lockout_duration_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=600)
+    auto_unlock_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_by: Mapped[str] = mapped_column(String(200), nullable=False, default="system")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False
+    )
+
+
+class OtpChallenge(Base):
+    """Salted HMAC-SHA256 Email OTP challenge bound to verified Keycloak user & login scope."""
+
+    __tablename__ = "otp_challenges"
+    __table_args__ = (
+        CheckConstraint(
+            "login_scope IN ('workspace', 'admin', 'unified')", name="ck_otp_login_scope"
+        ),
+        Index("ix_otp_challenges_email_scope", "email", "login_scope"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    keycloak_sub: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(100), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    roles_json: Mapped[str] = mapped_column(Text, nullable=False)
+    login_scope: Mapped[str] = mapped_column(String(20), nullable=False, default="workspace")
+    otp_salt: Mapped[str] = mapped_column(String(64), nullable=False)
+    otp_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    attempts_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    resend_available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class OtpLockout(Base):
+    """Per-account OTP lockout state enforced on backend with automatic expiry or admin unlock."""
+
+    __tablename__ = "otp_lockouts"
+
+    email: Mapped[str] = mapped_column(String(255), primary_key=True)
+    keycloak_sub: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    failed_attempts_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    unlocked_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    unlocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False
     )

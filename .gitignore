@@ -47,7 +47,6 @@ htmlcov/
 .DS_Store
 Thumbs.db
 frontend/tsconfig.tsbuildinfo
-.env.example
 .neon
-docs
 Prompt.txt
+start-forgesight.cmd

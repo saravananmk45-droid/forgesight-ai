@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 400" width="920" height="400">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1c5c67"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b2453b"/>
+    </marker>
+  </defs>
+  <style>
+    .title { font: 700 15px 'Segoe UI', Arial, sans-serif; fill: #102b35; }
+    .box-title { font: 700 11px 'Segoe UI', Arial, sans-serif; fill: #102b35; }
+    .box-sub { font: 400 9.6px 'Segoe UI', Arial, sans-serif; fill: #4a6066; }
+    .hdr { font: 700 10px 'Segoe UI', Arial, sans-serif; fill: #ffffff; letter-spacing: 0.6px; }
+  </style>
+  <rect x="0" y="0" width="920" height="400" fill="#ffffff"/>
+  <text x="20" y="28" class="title">ForgeSight AI — Modular React 19 Frontend, Keycloak OIDC PKCE &amp; Zone Alert Architecture</text>
+
+  <!-- Auth & Router Shell -->
+  <rect x="20" y="50" width="880" height="74" rx="8" fill="#f3f7f8" stroke="#102b35" stroke-width="1.4"/>
+  <rect x="20" y="50" width="165" height="74" rx="8" fill="#102b35"/>
+  <text x="102" y="83" text-anchor="middle" class="hdr">AUTH &amp; ROUTER</text>
+  <text x="102" y="101" text-anchor="middle" class="box-sub" style="fill:#cde2de;">keycloak-js + Router v7</text>
+
+  <rect x="198" y="60" width="215" height="54" rx="6" fill="#ffffff" stroke="#102b35"/>
+  <text x="305" y="80" text-anchor="middle" class="box-title">Keycloak OIDC PKCE</text>
+  <text x="305" y="96" text-anchor="middle" class="box-sub">Realm: forgesight-prod (7 Roles)</text>
+
+  <rect x="428" y="60" width="225" height="54" rx="6" fill="#ffffff" stroke="#102b35"/>
+  <text x="540" y="80" text-anchor="middle" class="box-title">RequireRole / RequirePermission</text>
+  <text x="540" y="96" text-anchor="middle" class="box-sub">Tenant / Plant / Zone Route Guards</text>
+
+  <rect x="668" y="60" width="218" height="54" rx="6" fill="#ffffff" stroke="#102b35"/>
+  <text x="777" y="80" text-anchor="middle" class="box-title">TanStack Query + WS Client</text>
+  <text x="777" y="96" text-anchor="middle" class="box-sub">REST Cache + /ws/zones/{id}/alerts</text>
+
+  <!-- Feature Workspaces -->
+  <rect x="20" y="142" width="880" height="148" rx="8" fill="#eef6f4" stroke="#287a70" stroke-width="1.4"/>
+  <rect x="20" y="142" width="165" height="148" rx="8" fill="#287a70"/>
+  <text x="102" y="210" text-anchor="middle" class="hdr">MODULAR PAGES</text>
+  <text x="102" y="228" text-anchor="middle" class="box-sub" style="fill:#d2ece7;">Role-Scoped Views</text>
+
+  <rect x="198" y="154" width="164" height="124" rx="6" fill="#ffffff" stroke="#287a70"/>
+  <text x="280" y="176" text-anchor="middle" class="box-title">Live Camera Wall</text>
+  <text x="280" y="194" text-anchor="middle" class="box-sub">RTSP/WebRTC Grid</text>
+  <text x="280" y="210" text-anchor="middle" class="box-sub">BBox Overlays</text>
+  <text x="280" y="226" text-anchor="middle" class="box-sub">Glare/FPS Health</text>
+  <text x="280" y="242" text-anchor="middle" class="box-sub">Zone Filter</text>
+  <text x="280" y="264" text-anchor="middle" class="box-sub" style="font-weight:700;">Operator / QE / Admin</text>
+
+  <rect x="374" y="154" width="166" height="124" rx="6" fill="#ffffff" stroke="#287a70"/>
+  <text x="457" y="176" text-anchor="middle" class="box-title">Media Uploader</text>
+  <text x="457" y="194" text-anchor="middle" class="box-sub">Image &amp; Video Drop</text>
+  <text x="457" y="210" text-anchor="middle" class="box-sub">Timeline Frame</text>
+  <text x="457" y="226" text-anchor="middle" class="box-sub">Scrubber + Markers</text>
+  <text x="457" y="242" text-anchor="middle" class="box-sub">Batch / Asset Link</text>
+  <text x="457" y="264" text-anchor="middle" class="box-sub" style="font-weight:700;">Operator / QE</text>
+
+  <rect x="552" y="154" width="166" height="124" rx="6" fill="#ffffff" stroke="#287a70"/>
+  <text x="635" y="176" text-anchor="middle" class="box-title">Gemini Reasoning</text>
+  <text x="635" y="194" text-anchor="middle" class="box-sub">Diagnostic Drawer</text>
+  <text x="635" y="210" text-anchor="middle" class="box-sub">Advisory Hypotheses</text>
+  <text x="635" y="226" text-anchor="middle" class="box-sub">Telemetry Correlation</text>
+  <text x="635" y="242" text-anchor="middle" class="box-sub">Human Disposition</text>
+  <text x="635" y="264" text-anchor="middle" class="box-sub" style="font-weight:700;">QE / Maint. Eng</text>
+
+  <rect x="730" y="154" width="156" height="124" rx="6" fill="#ffffff" stroke="#287a70"/>
+  <text x="808" y="176" text-anchor="middle" class="box-title">Governance Consoles</text>
+  <text x="808" y="194" text-anchor="middle" class="box-sub">Plant Streams/PA</text>
+  <text x="808" y="210" text-anchor="middle" class="box-sub">ML SoD Models</text>
+  <text x="808" y="226" text-anchor="middle" class="box-sub">What-If Simulator</text>
+  <text x="808" y="242" text-anchor="middle" class="box-sub">Audit SLA Exports</text>
+  <text x="808" y="264" text-anchor="middle" class="box-sub" style="font-weight:700;">Admin / ML / Auditor</text>
+
+  <!-- Emergency Overlay Layer -->
+  <rect x="20" y="308" width="880" height="74" rx="8" fill="#fff5f4" stroke="#b2453b" stroke-width="1.6"/>
+  <rect x="20" y="308" width="165" height="74" rx="8" fill="#b2453b"/>
+  <text x="102" y="340" text-anchor="middle" class="hdr">ZONE SAFETY LAYER</text>
+  <text x="102" y="358" text-anchor="middle" class="box-sub" style="fill:#ffe4e1;">WCAG 2.1 AA Portal</text>
+
+  <text x="205" y="334" class="box-title" style="fill:#9c332b;">Full-Screen Red Containment Overlay + Web Speech / PA Audio Engine</text>
+  <text x="205" y="353" class="box-sub">Triggered on WebSocket CRITICAL_STOP: speaks exact Zone_ID &amp; Machine_ID, flashes accessible non-color</text>
+  <text x="205" y="368" class="box-sub">stop banner + visual captions, captures Operator Acknowledgement &amp; Machine Stop Confirmation timestamp.</text>
+</svg>

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 
 from forgesight.api import create_app
 from forgesight.config import Settings
@@ -31,7 +32,7 @@ def _structured_normal(seed: int, size: int = 128) -> np.ndarray:
     yy, xx = np.mgrid[0:size, 0:size]
     base = 110 + 18 * np.sin(xx / 9.0) + 12 * np.cos(yy / 11.0)
     noise = rng.normal(0, 2.0, size=(size, size))
-    return np.clip(base + noise, 0, 255).astype(np.uint8)
+    return np.asarray(np.clip(base + noise, 0, 255), dtype=np.uint8)
 
 
 def _write_arr(path: Path, arr: np.ndarray) -> Path:
@@ -191,7 +192,7 @@ def test_deployed_model_version_linked_to_predictions(tmp_path: Path) -> None:
     artifact_sha = str(meta["artifact_sha256"])
 
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="stage4-tenant",
         database_url=f"sqlite:///{(tmp_path / 'stage4.sqlite3').as_posix()}",
         storage_path=tmp_path / "storage",

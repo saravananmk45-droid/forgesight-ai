@@ -1,13 +1,16 @@
 """Process measurement API contract and provenance tests."""
 
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -19,9 +22,9 @@ TEST_KEY = "test-only-secret-0123456789abcdef0123456789"
 
 
 @pytest.fixture
-def client(tmp_path: Path):
+def client(tmp_path: Path) -> Iterator[TestClient]:
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="test-tenant",
         database_url=f"sqlite:///{(tmp_path / 'test.sqlite3').as_posix()}",
         storage_path=tmp_path / "storage",
@@ -37,18 +40,18 @@ def client(tmp_path: Path):
 def login(client: TestClient) -> None:
     response = client.post("/api/v1/auth/login", json={"api_key": TEST_KEY})
     assert response.status_code == 200
-    client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME, "")
+    client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME) or ""
 
 
-def create_asset(client: TestClient) -> dict:
+def create_asset(client: TestClient) -> dict[str, Any]:
     response = client.post(
         "/api/v1/assets", json={"external_id": "WS-01", "name": "Visual station"}
     )
     assert response.status_code == 201
-    return response.json()
+    return dict(response.json())
 
 
-def create_inspection(client: TestClient, asset_external_id: str = "WS-01") -> dict:
+def create_inspection(client: TestClient, asset_external_id: str = "WS-01") -> dict[str, Any]:
     image = BytesIO()
     Image.new("RGB", (8, 8), (120, 130, 140)).save(image, format="PNG")
     response = client.post(
@@ -62,7 +65,7 @@ def create_inspection(client: TestClient, asset_external_id: str = "WS-01") -> d
         files={"image": ("inspection.png", image.getvalue(), "image/png")},
     )
     assert response.status_code == 201
-    return response.json()
+    return dict(response.json())
 
 
 def reading(**overrides: str) -> dict[str, str]:
@@ -132,10 +135,10 @@ def test_concurrent_measurement_replays_and_conflicts_are_retry_safe(client: Tes
     create_asset(client)
     endpoint = "/api/v1/assets/WS-01/measurements"
 
-    def concurrent_posts(payloads: list[dict[str, str]]):
+    def concurrent_posts(payloads: list[dict[str, str]]) -> list[Any]:
         gate = Barrier(2)
 
-        def post(payload: dict[str, str]):
+        def post(payload: dict[str, str]) -> Any:
             gate.wait()
             return client.post(endpoint, json=payload)
 
@@ -380,10 +383,10 @@ def test_concurrent_association_replay_and_retraction_have_single_winner(
     endpoint = f"/api/v1/inspections/{inspection['id']}/measurement-associations"
     payload = {"measurement_id": measurement["id"], "reason": "Confirmed against shift record"}
 
-    def race(url: str, bodies: list[dict[str, str]]):
+    def race(url: str, bodies: list[dict[str, str]]) -> list[Any]:
         gate = Barrier(2)
 
-        def post(body: dict[str, str]):
+        def post(body: dict[str, str]) -> Any:
             gate.wait()
             return client.post(url, json=body)
 

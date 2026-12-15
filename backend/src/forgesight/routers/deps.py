@@ -13,6 +13,7 @@ from forgesight.security import (
     require_any_permission,
     require_permissions,
     require_principal,
+    require_super_admin,
 )
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -56,6 +57,7 @@ AuditReadDep = Annotated[AuthPrincipal, Depends(require_permissions("audit:read"
 ReportsReadDep = Annotated[AuthPrincipal, Depends(require_permissions("reports:read"))]
 UsersManageDep = Annotated[AuthPrincipal, Depends(require_permissions("users:manage"))]
 TenantsManageDep = Annotated[AuthPrincipal, Depends(require_permissions("tenants:manage"))]
+SuperAdminDep = Annotated[AuthPrincipal, Depends(require_super_admin)]
 IntelligenceReadDep = Annotated[AuthPrincipal, Depends(require_permissions("intelligence:read"))]
 IntelligenceWriteDep = Annotated[AuthPrincipal, Depends(require_permissions("intelligence:write"))]
 SimulationsRunDep = Annotated[AuthPrincipal, Depends(require_permissions("simulations:run"))]

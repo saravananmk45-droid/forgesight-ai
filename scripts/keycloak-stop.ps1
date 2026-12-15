@@ -36,6 +36,35 @@ Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -ErrorAction SilentlyC
     }
 }
 
+# kc.bat can exit after launching Java, so the PID file may no longer identify
+# the process that owns the local Keycloak listener. Resolve that listener by
+# its dedicated loopback port and verify the Keycloak discovery response first.
+$Discovery = $null
+try {
+    $request = [System.Net.HttpWebRequest]::Create("http://127.0.0.1:8180/realms/master/.well-known/openid-configuration")
+    $request.Proxy = $null
+    $request.Timeout = 2000
+    $response = $request.GetResponse()
+    $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+    $Discovery = $reader.ReadToEnd() | ConvertFrom-Json
+    $reader.Dispose()
+    $response.Close()
+} catch {
+    $Discovery = $null
+}
+if ($Discovery -and $Discovery.issuer -eq "http://127.0.0.1:8180/realms/master") {
+    $listenerLines = netstat -ano -p tcp | Where-Object {
+        $_ -match '^\s*TCP\s+127\.0\.0\.1:8180\s+\S+\s+LISTENING\s+(\d+)\s*$'
+    }
+    foreach ($line in $listenerLines) {
+        if ($line -match '(\d+)\s*$') {
+            $listenerPid = [int]$Matches[1]
+            Stop-Process -Id $listenerPid -Force -ErrorAction SilentlyContinue
+            $Stopped += $listenerPid
+        }
+    }
+}
+
 $UniqueStopped = $Stopped | Select-Object -Unique
 if ($UniqueStopped.Count -gt 0) {
     Write-Output "Stopped local Keycloak processes: $($UniqueStopped -join ', ')"

@@ -15,7 +15,10 @@ import type {
   ModelStatus,
   ModelVersionRecord,
   NotificationRecord,
-  OidcPublicConfig,
+  OtpChallengeStartResponse,
+  OtpLockoutRecord,
+  OtpPolicyBundle,
+  PlatformOverviewRecord,
   ProcessFingerprintRecord,
   ProcessMeasurement,
   ProcessMeasurementAssociation,
@@ -28,6 +31,7 @@ import type {
   ServiceHealth,
   SessionInfo,
   SimulationRunRecord,
+  TenantDrilldownRecord,
   TenantRecord,
   UserAccountRecord,
   WorkflowDef,
@@ -82,7 +86,7 @@ async function fetchApi(path: string, init?: RequestInit) {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase()
   const headers = new Headers(init?.headers)
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && path !== '/auth/login' && path !== '/auth/oidc/session') {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !path.startsWith('/auth/login')) {
     const csrfCookie = document.cookie.split('; ').find(cookie => cookie.startsWith('forgesight_csrf='))
     headers.set('X-ForgeSight-CSRF', csrfCookie?.slice('forgesight_csrf='.length) || '')
   }
@@ -100,18 +104,45 @@ async function requestInspections(params: URLSearchParams) {
 
 export const api = {
   session: () => request<SessionInfo>('/auth/session'),
-  oidcConfig: () => request<OidcPublicConfig>('/auth/oidc/config'),
   health: () => request<ServiceHealth>('/health'),
-  login: (apiKey: string) => request<{ status: string }>('/auth/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api_key: apiKey }),
-  }),
-  loginUser: (username: string, password: string) => request<{ status: string }>('/auth/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }),
-  }),
-  exchangeOidcSession: (accessToken: string) =>
-    request<{ status: string; actor: string; tenant_id: string; roles: string[] }>('/auth/oidc/session', {
+  startEmailOtpLogin: (email: string, password: string, scope: 'workspace' | 'admin' | 'unified' = 'unified') =>
+    request<OtpChallengeStartResponse>('/auth/login/start', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, scope }),
+    }),
+  resendEmailOtp: (challengeId: string, scope: 'workspace' | 'admin' | 'unified' = 'unified') =>
+    request<OtpChallengeStartResponse>('/auth/login/resend-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_id: challengeId, scope }),
+    }),
+  verifyEmailOtp: (challengeId: string, otpCode: string, scope: 'workspace' | 'admin' | 'unified' = 'unified') =>
+    request<{ status: string; actor: string; tenant_id: string; roles: string[] }>('/auth/login/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_id: challengeId, otp_code: otpCode, scope }),
+    }),
+  adminOverview: () => request<PlatformOverviewRecord>('/admin/overview'),
+  adminUsers: () => request<UserAccountRecord[]>('/admin/users'),
+  adminTenantSummary: (tenantId: string) =>
+    request<TenantDrilldownRecord>(`/admin/tenants/${encodeURIComponent(tenantId)}/summary`),
+  otpPolicy: () => request<OtpPolicyBundle>('/auth/otp-config'),
+  updateOtpPolicy: (body: {
+    otp_expiry_seconds: number
+    resend_cooldown_seconds: number
+    max_verification_attempts: number
+    lockout_duration_seconds: number
+    auto_unlock_enabled: boolean
+  }) =>
+    request<OtpPolicyBundle>('/auth/otp-config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  unlockOtpAccount: (email: string) =>
+    request<OtpLockoutRecord>(`/auth/otp-lockouts/${encodeURIComponent(email)}/unlock`, {
+      method: 'POST',
     }),
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
 

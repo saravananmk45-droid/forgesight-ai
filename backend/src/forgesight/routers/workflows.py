@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from forgesight.models import (
@@ -126,6 +126,13 @@ def list_workflow_executions(
 ) -> list[WorkflowExecution]:
     tenant_id = principal.tenant_id
     query = select(WorkflowExecution).where(WorkflowExecution.tenant_id == tenant_id)
+    if not principal.has_tenant_oversight:
+        query = query.where(
+            or_(
+                WorkflowExecution.owner_user_id == principal.user_id,
+                WorkflowExecution.assignee_user_id == principal.user_id,
+            )
+        )
     if status_filter is not None:
         query = query.where(WorkflowExecution.status == status_filter)
     return list(session.scalars(query.order_by(WorkflowExecution.created_at.desc())))
@@ -177,6 +184,7 @@ def create_workflow_execution(
         priority=payload.priority,
         assignee_user_id=assignee_user_id,
         due_at=_as_utc(payload.due_at) if payload.due_at else None,
+        owner_user_id=principal.user_id,
         created_by=principal.actor,
     )
     session.add(execution)
@@ -218,12 +226,18 @@ def transition_workflow_execution(
     principal: WorkflowsWriteDep,
 ) -> WorkflowExecution:
     tenant_id = principal.tenant_id
-    execution = session.scalar(
-        select(WorkflowExecution).where(
-            WorkflowExecution.id == execution_id,
-            WorkflowExecution.tenant_id == tenant_id,
+    wf_filters = [
+        WorkflowExecution.id == execution_id,
+        WorkflowExecution.tenant_id == tenant_id,
+    ]
+    if not principal.has_tenant_oversight:
+        wf_filters.append(
+            or_(
+                WorkflowExecution.owner_user_id == principal.user_id,
+                WorkflowExecution.assignee_user_id == principal.user_id,
+            )
         )
-    )
+    execution = session.scalar(select(WorkflowExecution).where(*wf_filters))
     if execution is None:
         raise HTTPException(status_code=404, detail="Workflow execution not found")
 
@@ -289,6 +303,8 @@ def list_notifications(
 ) -> list[Notification]:
     tenant_id = principal.tenant_id
     query = select(Notification).where(Notification.tenant_id == tenant_id)
+    if principal.user_id is not None:
+        query = query.where(Notification.recipient_user_id == principal.user_id)
     if delivery_status is not None:
         query = query.where(Notification.delivery_status == delivery_status)
     return list(session.scalars(query.order_by(Notification.created_at.desc())))
@@ -302,11 +318,10 @@ def acknowledge_notification(
     principal: WorkflowsReadDep,
 ) -> Notification:
     tenant_id = principal.tenant_id
-    notification = session.scalar(
-        select(Notification).where(
-            Notification.id == notification_id, Notification.tenant_id == tenant_id
-        )
-    )
+    note_filters = [Notification.id == notification_id, Notification.tenant_id == tenant_id]
+    if principal.user_id is not None:
+        note_filters.append(Notification.recipient_user_id == principal.user_id)
+    notification = session.scalar(select(Notification).where(*note_filters))
     if notification is None:
         raise HTTPException(status_code=404, detail="Notification not found")
     if notification.delivery_status != "acknowledged":
@@ -376,6 +391,8 @@ def inspection_report(
         )
 
     insp_filters = [Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        insp_filters.append(Inspection.owner_user_id == principal.user_id)
     if from_utc is not None:
         insp_filters.append(Inspection.created_at >= from_utc)
     if to_utc is not None:
@@ -388,6 +405,8 @@ def inspection_report(
     total_inspections = sum(by_status.values())
 
     review_filters = [Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        review_filters.append(Inspection.owner_user_id == principal.user_id)
     if from_utc is not None:
         review_filters.append(Review.created_at >= from_utc)
     if to_utc is not None:
@@ -426,6 +445,13 @@ def inspection_report(
         WorkflowExecution.tenant_id == tenant_id,
         WorkflowExecution.status.notin_(("closed", "rejected")),
     ]
+    if not principal.has_tenant_oversight:
+        wf_filters.append(
+            or_(
+                WorkflowExecution.owner_user_id == principal.user_id,
+                WorkflowExecution.assignee_user_id == principal.user_id,
+            )
+        )
     if from_utc is not None:
         wf_filters.append(WorkflowExecution.created_at >= from_utc)
     if to_utc is not None:

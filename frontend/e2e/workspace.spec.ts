@@ -19,21 +19,39 @@ async function expectAccessible(page: Page) {
   expect(violations).toEqual([])
 }
 
-test('shows a clear authentication error for a rejected key', async ({ page }) => {
+async function authenticateE2ESession(page: Page) {
   await page.goto('/')
+  const res = await page.request.post('/api/v1/auth/login', { data: { api_key: apiKey } })
+  expect(res.ok()).toBe(true)
+  await page.reload()
+}
+
+test('application entry opens /admin Sign In without SSO or API key and serves public How to Sign In help', async ({ page }) => {
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/admin$/)
+  await expect(page.getByRole('heading', { name: 'Sign in to ForgeSight AI' })).toBeVisible()
+  await expect(page.getByLabel('Email Address')).toBeVisible()
+  await expect(page.getByLabel('Password')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Sign in with Keycloak/i })).toHaveCount(0)
+  await expect(page.getByLabel(/Workspace API key/i)).toHaveCount(0)
   await expectAccessible(page)
-  await page.getByLabel('Workspace API key').fill('incorrect-key-that-is-long-enough')
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByText('Invalid credentials')).toBeVisible()
+
+  await page.getByLabel('Email Address').fill('operator@plant.local')
+  await page.getByLabel('Password').fill('Password123!')
+  await page.getByRole('button', { name: 'Sign In' }).click()
+  await expect(page.getByRole('alert')).toContainText('Keycloak Email OTP authentication is disabled in local auth mode')
+
+  await page.getByRole('button', { name: 'How to Sign In?' }).click()
+  await expect(page).toHaveURL(/\/help\/sign-in$/)
+  await expect(page.getByRole('heading', { name: 'How to Sign In to ForgeSight AI' })).toBeVisible()
   await expectAccessible(page)
 })
 
 test('registers a workstation, submits live evidence, and records a human review', async ({ page }) => {
   const runId = Date.now()
   const assetId = `E2E-REVIEW-${runId}`
-  await page.goto('/')
-  await page.getByLabel('Workspace API key').fill(apiKey)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await authenticateE2ESession(page)
   await expect(page.getByRole('heading', { name: 'Quality overview' })).toBeVisible()
   await expectAccessible(page)
 
@@ -68,9 +86,7 @@ test('registers a workstation, submits live evidence, and records a human review
 test('connects the browser to the real API through upload and audit review', async ({ page }) => {
   const runId = Date.now()
   const assetId = `E2E-${runId}`
-  await page.goto('/')
-  await page.getByLabel('Workspace API key').fill('playwright-local-test-key-0123456789abcdef')
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await authenticateE2ESession(page)
   await expect(page.getByRole('heading', { name: 'Quality overview' })).toBeVisible()
 
   await page.getByRole('button', { name: /Workstations/ }).click()
@@ -209,11 +225,10 @@ test('keeps the sign-in and workspace usable at a narrow mobile viewport', async
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expectAccessible(page)
-  await expect(page.getByLabel('Workspace API key')).toBeVisible()
+  await expect(page.getByLabel('Registered email')).toBeVisible()
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390)
 
-  await page.getByLabel('Workspace API key').fill(apiKey)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await authenticateE2ESession(page)
   await expect(page.getByRole('heading', { name: 'Quality overview' })).toBeVisible()
   await expectAccessible(page)
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390)
@@ -242,9 +257,7 @@ test('keeps the sign-in and workspace usable at a narrow mobile viewport', async
 
 test('navigates Stage 3 governance, workflows, reports, and user admin views with axe compliance', async ({ page }) => {
   const runId = Date.now()
-  await page.goto('/')
-  await page.getByLabel('Workspace API key').fill(apiKey)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await authenticateE2ESession(page)
   await expect(page.getByRole('heading', { name: 'Quality overview' })).toBeVisible()
 
   await page.getByRole('button', { name: /AI Governance/ }).click()

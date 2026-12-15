@@ -1,18 +1,22 @@
 import multiprocessing
+import time
 from base64 import b64decode
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from threading import Barrier
-from typing import Any
+from typing import Any, cast
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from alembic.config import Config
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
@@ -37,7 +41,7 @@ def logout_session_in_process(
     result_queue: Any,
 ) -> None:
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="test-tenant",
         database_url=database_url,
         storage_path=Path(storage_path),
@@ -54,9 +58,9 @@ def logout_session_in_process(
 
 
 @pytest.fixture
-def client(tmp_path: Path):
+def client(tmp_path: Path) -> Iterator[TestClient]:
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="test-tenant",
         database_url=f"sqlite:///{(tmp_path / 'test.sqlite3').as_posix()}",
         storage_path=tmp_path / "storage",
@@ -78,18 +82,22 @@ def make_image(color: tuple[int, int, int] = (100, 120, 130)) -> bytes:
 def login(client: TestClient) -> None:
     response = client.post("/api/v1/auth/login", json={"api_key": TEST_KEY})
     assert response.status_code == 200
-    client.headers[security.CSRF_HEADER_NAME] = client.cookies.get(security.CSRF_COOKIE_NAME, "")
+    client.headers[security.CSRF_HEADER_NAME] = (
+        client.cookies.get(security.CSRF_COOKIE_NAME, "") or ""
+    )
 
 
-def create_asset(client: TestClient) -> dict:
+def create_asset(client: TestClient) -> dict[str, Any]:
     response = client.post(
         "/api/v1/assets", json={"external_id": "WS-01", "name": "Visual station"}
     )
     assert response.status_code == 201
-    return response.json()
+    return cast(dict[str, Any], response.json())
 
 
-def upload(client: TestClient, *, image: bytes | None = None, source_id: str = "CAM-001"):
+def upload(
+    client: TestClient, *, image: bytes | None = None, source_id: str = "CAM-001"
+) -> Any:
     return client.post(
         "/api/v1/inspections",
         data={
@@ -151,15 +159,15 @@ def test_health_is_public_and_protected_routes_require_login(client: TestClient)
     ],
 )
 def test_production_configuration_rejects_insecure_database_or_origin(
-    overrides: dict[str, str], message: str
+    overrides: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        Settings(app_api_key=TEST_KEY, app_env="production", **overrides)
+        Settings(app_api_key=SecretStr(TEST_KEY), app_env="production", **overrides)
 
 
 def test_production_configuration_accepts_postgres_and_exact_https_origins() -> None:
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         app_env="production",
         database_url="postgresql+psycopg://app:secret@db.example/forgesight?sslmode=require",
         allowed_origins="https://forge.example,https://quality.example:8443",
@@ -177,7 +185,7 @@ def test_settings_loads_neon_environment_file_after_local_defaults(
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
-    settings = Settings()
+    settings = Settings()  # type: ignore[call-arg]
 
     assert settings.database_url.startswith("postgresql+psycopg://app:")
 
@@ -208,16 +216,17 @@ def test_protected_read_routes_reject_missing_session(client: TestClient, path: 
 
 
 def test_health_reports_database_unavailable_as_service_unavailable(client: TestClient) -> None:
-    def unavailable_session():
+    def unavailable_session() -> Iterator[Mock]:
         session = Mock()
         session.execute.side_effect = OperationalError("SELECT 1", {}, RuntimeError("offline"))
         yield session
 
-    client.app.dependency_overrides[get_session] = unavailable_session
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_session] = unavailable_session
     try:
         response = client.get("/api/v1/health")
     finally:
-        client.app.dependency_overrides.pop(get_session, None)
+        app.dependency_overrides.pop(get_session, None)
     assert response.status_code == 503
     assert response.json()["detail"] == "Database unavailable"
 
@@ -227,16 +236,17 @@ def test_protected_route_fails_closed_when_revocation_store_is_unavailable(
 ) -> None:
     login(client)
 
-    def unavailable_session():
+    def unavailable_session() -> Iterator[Mock]:
         session = Mock()
         session.get.side_effect = OperationalError("SELECT", {}, RuntimeError("offline"))
         yield session
 
-    client.app.dependency_overrides[get_session] = unavailable_session
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_session] = unavailable_session
     try:
         response = client.get("/api/v1/auth/session")
     finally:
-        client.app.dependency_overrides.pop(get_session, None)
+        app.dependency_overrides.pop(get_session, None)
     assert response.status_code == 503
     assert response.json()["detail"] == "Session validation is temporarily unavailable"
 
@@ -253,7 +263,7 @@ def test_session_cookie_is_signed_http_only_and_expires_server_side(
     assert client.cookies.get(security.CSRF_COOKIE_NAME)
     assert security.CSRF_COOKIE_NAME in response.headers["set-cookie"]
     assert client.get("/api/v1/auth/session").status_code == 200
-    monkeypatch.setattr(security.time, "time", lambda: 2_000_000_000)
+    monkeypatch.setattr(time, "time", lambda: 2_000_000_000)
     assert client.get("/api/v1/auth/session").status_code == 401
 
 
@@ -285,7 +295,8 @@ def test_concurrent_logout_requests_revoke_the_session_once(client: TestClient) 
     assert 200 in statuses
     assert set(statuses) <= {200, 401, 503}
     assert client.get("/api/v1/auth/session").status_code == 401
-    with client.app.state.session_factory() as db_session:
+    app = cast(FastAPI, client.app)
+    with app.state.session_factory() as db_session:
         logout_events = db_session.scalars(
             select(AuditEvent).where(AuditEvent.action == "auth.logout")
         ).all()
@@ -297,7 +308,7 @@ def test_logout_revocation_is_visible_across_python_processes(client: TestClient
     session_cookie = client.cookies.get(security.COOKIE_NAME)
     csrf_token = client.cookies.get(security.CSRF_COOKIE_NAME)
     assert session_cookie and csrf_token
-    settings = client.app.state.settings
+    settings = cast(FastAPI, client.app).state.settings
     process_context = multiprocessing.get_context("spawn")
     result_queue = process_context.Queue()
     process = process_context.Process(
@@ -348,16 +359,17 @@ def test_logout_does_not_report_success_when_revocation_cannot_be_saved(
 def test_login_does_not_issue_a_cookie_when_auth_state_cannot_be_persisted(
     client: TestClient,
 ) -> None:
-    original_factory = client.app.state.session_factory
+    app = cast(FastAPI, client.app)
+    original_factory = app.state.session_factory
     unavailable_factory = Mock()
     unavailable_factory.begin.side_effect = OperationalError(
         "BEGIN", {}, RuntimeError("offline")
     )
-    client.app.state.session_factory = unavailable_factory
+    app.state.session_factory = unavailable_factory
     try:
         response = client.post("/api/v1/auth/login", json={"api_key": TEST_KEY})
     finally:
-        client.app.state.session_factory = original_factory
+        app.state.session_factory = original_factory
 
     assert response.status_code == 503
     assert security.COOKIE_NAME not in response.headers.get("set-cookie", "")
@@ -367,7 +379,8 @@ def test_successful_login_prunes_only_expired_revocation_markers(client: TestCli
     now = datetime.now(UTC)
     expired_id = str(uuid4())
     active_id = str(uuid4())
-    with client.app.state.session_factory.begin() as session:
+    app = cast(FastAPI, client.app)
+    with app.state.session_factory.begin() as session:
         session.add_all(
             [
                 RevokedSession(
@@ -387,7 +400,7 @@ def test_successful_login_prunes_only_expired_revocation_markers(client: TestCli
 
     response = client.post("/api/v1/auth/login", json={"api_key": TEST_KEY})
     assert response.status_code == 200
-    with client.app.state.session_factory() as session:
+    with app.state.session_factory() as session:
         assert session.get(RevokedSession, expired_id) is None
         assert session.get(RevokedSession, active_id) is not None
 
@@ -399,7 +412,7 @@ def test_signed_session_is_bound_to_its_configured_tenant(
     session_cookie = client.cookies.get(security.COOKIE_NAME)
     assert session_cookie
     other_settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="another-tenant",
         database_url=f"sqlite:///{(tmp_path / 'other-tenant.sqlite3').as_posix()}",
         storage_path=tmp_path / "other-tenant-storage",
@@ -461,7 +474,9 @@ def test_inspection_search_filter_sort_pagination_and_summary_are_database_backe
     {"sort_by": "batch_id"},
     {"status": "not-a-real-status"},
 ])
-def test_inspection_list_rejects_invalid_query_options(client: TestClient, params: dict) -> None:
+def test_inspection_list_rejects_invalid_query_options(
+    client: TestClient, params: dict[str, Any]
+) -> None:
     login(client)
     assert client.get("/api/v1/inspections", params=params).status_code == 422
 
@@ -525,7 +540,7 @@ def test_concurrent_identical_uploads_do_not_create_duplicate_inspections(
 
     def submit() -> int:
         start.wait(timeout=5)
-        return upload(client, image=make_image(), source_id="CAM-CONCURRENT").status_code
+        return int(upload(client, image=make_image(), source_id="CAM-CONCURRENT").status_code)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         statuses = list(workers.map(lambda _: submit(), range(2)))
@@ -557,7 +572,7 @@ def test_end_to_end_inference_is_scoped_and_remains_advisory(tmp_path: Path) -> 
         rights_reference="synthetic generated test data",
     )
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="test-tenant",
         database_url=f"sqlite:///{(tmp_path / 'e2e.sqlite3').as_posix()}",
         storage_path=tmp_path / "media",
@@ -703,6 +718,13 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
     expected = {
         "/api/v1/health": {"get": {"200", "503"}},
         "/api/v1/auth/login": {"post": {"200", "401", "422", "503"}},
+        "/api/v1/auth/login/start": {"post": {"200", "401", "403", "422", "423", "429", "503"}},
+        "/api/v1/auth/login/resend-otp": {
+            "post": {"200", "400", "403", "404", "422", "423", "429", "503"}
+        },
+        "/api/v1/auth/login/verify-otp": {"post": {"200", "401", "403", "422", "423", "503"}},
+        "/api/v1/auth/otp-config": {"get": {"200"}, "put": {"200", "422"}},
+        "/api/v1/auth/otp-lockouts/{email}/unlock": {"post": {"200", "404"}},
         "/api/v1/auth/oidc/config": {"get": {"200"}},
         "/api/v1/auth/oidc/session": {"post": {"200", "401", "403", "429", "503"}},
         "/api/v1/auth/logout": {"post": {"200", "401", "403"}},
@@ -711,6 +733,9 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
         "/api/v1/users": {"get": {"200"}, "post": {"201", "409", "422"}},
         "/api/v1/users/{user_id}/status": {"post": {"200", "404", "422"}},
         "/api/v1/tenants": {"get": {"200"}, "post": {"201", "409", "422"}},
+        "/api/v1/admin/overview": {"get": {"200"}},
+        "/api/v1/admin/users": {"get": {"200"}},
+        "/api/v1/admin/tenants/{tenant_id}/summary": {"get": {"200", "404"}},
         "/api/v1/model": {"get": {"200"}},
         "/api/v1/assets": {
             "get": {"200"},
@@ -822,6 +847,9 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
             if path in {
                 "/api/v1/health",
                 "/api/v1/auth/login",
+                "/api/v1/auth/login/start",
+                "/api/v1/auth/login/resend-otp",
+                "/api/v1/auth/login/verify-otp",
                 "/api/v1/auth/oidc/config",
                 "/api/v1/auth/oidc/session",
             }:

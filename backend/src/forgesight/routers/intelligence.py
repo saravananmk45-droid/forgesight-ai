@@ -152,9 +152,12 @@ def list_fingerprints(
         a.id: a.external_id
         for a in session.scalars(select(Asset).where(Asset.tenant_id == tenant_id)).all()
     }
+    filters = [ProcessFingerprint.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(ProcessFingerprint.owner_user_id == principal.user_id)
     rows = session.scalars(
         select(ProcessFingerprint)
-        .where(ProcessFingerprint.tenant_id == tenant_id)
+        .where(*filters)
         .order_by(ProcessFingerprint.created_at.desc())
     ).all()
     return [_fingerprint_read(r, asset_map.get(r.asset_id, r.asset_id)) for r in rows]
@@ -193,6 +196,7 @@ def create_fingerprint(
         artifact_sha256=digest,
         sample_count=sample_count,
         status="draft",
+        owner_user_id=principal.user_id,
         created_by=principal.actor,
     )
     session.add(fp)
@@ -266,9 +270,12 @@ def list_forecasts(
         a.id: a.external_id
         for a in session.scalars(select(Asset).where(Asset.tenant_id == tenant_id)).all()
     }
+    filters = [QualityForecast.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(QualityForecast.owner_user_id == principal.user_id)
     rows = session.scalars(
         select(QualityForecast)
-        .where(QualityForecast.tenant_id == tenant_id)
+        .where(*filters)
         .order_by(QualityForecast.created_at.desc())
     ).all()
     return [_forecast_read(r, asset_map.get(r.asset_id, r.asset_id)) for r in rows]
@@ -312,6 +319,7 @@ def create_forecast(
         risk_band=str(result["risk_band"]),
         summary_json=json.dumps(result["summary"], separators=(",", ":")),
         epistemic_notice=str(result["epistemic_notice"]),
+        owner_user_id=principal.user_id,
         created_by=principal.actor,
     )
     session.add(forecast)
@@ -334,9 +342,12 @@ def list_investigations(
     request: Request, session: SessionDep, principal: IntelligenceReadDep
 ) -> list[InvestigationPacketRead]:
     tenant_id = principal.tenant_id
+    filters = [InvestigationPacket.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(InvestigationPacket.owner_user_id == principal.user_id)
     rows = session.scalars(
         select(InvestigationPacket)
-        .where(InvestigationPacket.tenant_id == tenant_id)
+        .where(*filters)
         .order_by(InvestigationPacket.created_at.desc())
     ).all()
     return [_investigation_read(r) for r in rows]
@@ -355,10 +366,13 @@ def create_investigation(
 ) -> InvestigationPacketRead:
     tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
+    insp_filters = [Inspection.id == payload.inspection_id, Inspection.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        insp_filters.append(Inspection.owner_user_id == principal.user_id)
     inspection = session.scalar(
         select(Inspection)
         .options(joinedload(Inspection.prediction))
-        .where(Inspection.id == payload.inspection_id, Inspection.tenant_id == tenant_id)
+        .where(*insp_filters)
     )
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found")
@@ -372,6 +386,7 @@ def create_investigation(
         summary_json=json.dumps(summary, separators=(",", ":")),
         candidate_factors_json=json.dumps(candidates, separators=(",", ":")),
         epistemic_notice=epistemic_notice,
+        owner_user_id=principal.user_id,
         created_by=principal.actor,
     )
     session.add(packet)
@@ -398,9 +413,12 @@ def list_adaptive_plans(
         a.id: a.external_id
         for a in session.scalars(select(Asset).where(Asset.tenant_id == tenant_id)).all()
     }
+    filters = [AdaptiveInspectionPlan.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(AdaptiveInspectionPlan.owner_user_id == principal.user_id)
     rows = session.scalars(
         select(AdaptiveInspectionPlan)
-        .where(AdaptiveInspectionPlan.tenant_id == tenant_id)
+        .where(*filters)
         .order_by(AdaptiveInspectionPlan.created_at.desc())
     ).all()
     return [_adaptive_plan_read(r, asset_map.get(r.asset_id, r.asset_id)) for r in rows]
@@ -443,6 +461,7 @@ def create_adaptive_plan(
         rationale=str(computed["rationale"]),
         evidence_json=json.dumps(computed["evidence"], separators=(",", ":")),
         status="proposed",
+        owner_user_id=principal.user_id,
         proposed_by=principal.actor,
     )
     session.add(plan)
@@ -514,6 +533,10 @@ def list_quality_memory(
 ) -> list[QualityMemoryEntry]:
     tenant_id = principal.tenant_id
     query = select(QualityMemoryEntry).where(QualityMemoryEntry.tenant_id == tenant_id)
+    if not principal.has_tenant_oversight:
+        query = query.join(Inspection, Inspection.id == QualityMemoryEntry.inspection_id).where(
+            Inspection.owner_user_id == principal.user_id
+        )
     if defect_category is not None:
         query = query.where(QualityMemoryEntry.defect_category == defect_category)
     if adjudication_status is not None:
@@ -631,9 +654,12 @@ def list_simulations(
         a.id: a.external_id
         for a in session.scalars(select(Asset).where(Asset.tenant_id == tenant_id)).all()
     }
+    filters = [SimulationRun.tenant_id == tenant_id]
+    if not principal.has_tenant_oversight:
+        filters.append(SimulationRun.owner_user_id == principal.user_id)
     rows = session.scalars(
         select(SimulationRun)
-        .where(SimulationRun.tenant_id == tenant_id)
+        .where(*filters)
         .order_by(SimulationRun.created_at.desc())
     ).all()
     return [_simulation_read(r, asset_map.get(r.asset_id, r.asset_id)) for r in rows]
@@ -679,6 +705,7 @@ def run_simulation(
         inputs_json=json.dumps(inputs, separators=(",", ":")),
         outputs_json=json.dumps(outputs, separators=(",", ":")),
         uncertainty_notice=notice,
+        owner_user_id=principal.user_id,
         created_by=principal.actor,
     )
     session.add(sim)

@@ -133,6 +133,22 @@ class JWKSCache:
         return None
 
 
+def map_keycloak_roles(raw_roles: list[str]) -> tuple[str, ...]:
+    filtered = [
+        _KEYCLOAK_ROLE_ALIASES.get(r, r)
+        for r in raw_roles
+        if r not in _KEYCLOAK_BUILTIN_IGNORED_ROLES
+    ]
+    explicit_unknown = [r for r in filtered if r not in ROLE_PERMISSIONS]
+    mapped = sorted({r for r in filtered if r in ROLE_PERMISSIONS})
+    if not mapped or explicit_unknown:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token lacks valid mapped ForgeSight roles or contains unapproved role claims",
+        )
+    return tuple(mapped)
+
+
 def _extract_roles(claims: dict[str, Any], client_id: str) -> tuple[str, ...]:
     raw_roles: list[str] = []
     realm_access = claims.get("realm_access")
@@ -149,19 +165,7 @@ def _extract_roles(claims: dict[str, Any], client_id: str) -> tuple[str, ...]:
     if isinstance(top_roles, list):
         raw_roles.extend(str(item) for item in top_roles if isinstance(item, str))
 
-    filtered = [
-        _KEYCLOAK_ROLE_ALIASES.get(r, r)
-        for r in raw_roles
-        if r not in _KEYCLOAK_BUILTIN_IGNORED_ROLES
-    ]
-    explicit_unknown = [r for r in filtered if r not in ROLE_PERMISSIONS]
-    mapped = sorted({r for r in filtered if r in ROLE_PERMISSIONS})
-    if not mapped or explicit_unknown:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Token lacks valid mapped ForgeSight roles or contains unapproved role claims",
-        )
-    return tuple(mapped)
+    return map_keycloak_roles(raw_roles)
 
 
 def verify_oidc_jwt(
@@ -270,21 +274,55 @@ def verify_oidc_jwt(
     )
 
 
-def resolve_or_provision_oidc_user(
+def _sync_user_roles(
+    session: Session,
+    *,
+    user: UserAccount,
+    tenant_id: str,
+    target_roles: tuple[str, ...],
+    assigned_by: str,
+) -> tuple[str, ...]:
+    existing_by_name = {a.role.name: a for a in user.role_assignments}
+    target_set = set(target_roles)
+    existing_set = set(existing_by_name.keys())
+    if existing_set == target_set:
+        return tuple(sorted(target_set))
+
+    for stale_name, assignment in list(existing_by_name.items()):
+        if stale_name not in target_set:
+            session.delete(assignment)
+    missing_names = sorted(target_set - existing_set)
+    if missing_names:
+        role_rows = {
+            r.name: r
+            for r in session.scalars(select(Role).where(Role.name.in_(missing_names))).all()
+        }
+        for role_name in missing_names:
+            session.add(
+                UserRoleAssignment(
+                    tenant_id=tenant_id,
+                    user_id=user.id,
+                    role_id=role_rows[role_name].id,
+                    assigned_by=assigned_by,
+                )
+            )
+    session.add(
+        AuditEvent(
+            tenant_id=tenant_id,
+            actor=user.username,
+            action="auth.roles.synced",
+            target_id=user.id,
+        )
+    )
+    return tuple(sorted(target_set))
+
+
+def resolve_effective_tenant(
     session: Session,
     *,
     claims: VerifiedOIDCClaims,
     configured_tenant_id: str,
-) -> tuple[UserAccount, tuple[str, ...], frozenset[str], str]:
-    """Resolve ExternalIdentity -> active tenant-scoped UserAccount, or JIT-provision safely."""
-    if claims.jti:
-        revoked = session.get(RevokedSession, claims.jti)
-        if revoked is not None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token session has been revoked",
-            )
-
+) -> str:
     effective_tenant_id = claims.tenant_id or configured_tenant_id
     if effective_tenant_id == configured_tenant_id:
         ensure_tenant_and_rbac(session, configured_tenant_id)
@@ -309,9 +347,29 @@ def resolve_or_provision_oidc_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Target tenant is inactive",
         )
-
     ensure_tenant_and_rbac(session, effective_tenant_id)
     session.flush()
+    return effective_tenant_id
+
+
+def resolve_or_provision_oidc_user(
+    session: Session,
+    *,
+    claims: VerifiedOIDCClaims,
+    configured_tenant_id: str,
+) -> tuple[UserAccount, tuple[str, ...], frozenset[str], str]:
+    """Resolve ExternalIdentity -> active tenant-scoped UserAccount, or JIT-provision safely."""
+    if claims.jti:
+        revoked = session.get(RevokedSession, claims.jti)
+        if revoked is not None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token session has been revoked",
+            )
+
+    effective_tenant_id = resolve_effective_tenant(
+        session, claims=claims, configured_tenant_id=configured_tenant_id
+    )
 
     ext = session.scalar(
         select(ExternalIdentity)
@@ -349,8 +407,14 @@ def resolve_or_provision_oidc_user(
             )
         ext.last_authenticated_at = datetime.now(UTC)
         user.email_verified = True
+        db_roles = _sync_user_roles(
+            session,
+            user=user,
+            tenant_id=effective_tenant_id,
+            target_roles=claims.roles,
+            assigned_by="keycloak-oidc",
+        )
         session.commit()
-        db_roles = tuple(sorted({a.role.name for a in user.role_assignments})) or claims.roles
         return user, db_roles, permissions_for_roles(db_roles), effective_tenant_id
 
     # Check if an existing active user with the same email already lives in this tenant.
@@ -388,10 +452,14 @@ def resolve_or_provision_oidc_user(
                 target_id=existing_user.id,
             )
         )
-        session.commit()
-        db_roles = (
-            tuple(sorted({a.role.name for a in existing_user.role_assignments})) or claims.roles
+        db_roles = _sync_user_roles(
+            session,
+            user=existing_user,
+            tenant_id=effective_tenant_id,
+            target_roles=claims.roles,
+            assigned_by="keycloak-oidc",
         )
+        session.commit()
         return existing_user, db_roles, permissions_for_roles(db_roles), effective_tenant_id
 
     # Provision new external user account cleanly without local password credentials.

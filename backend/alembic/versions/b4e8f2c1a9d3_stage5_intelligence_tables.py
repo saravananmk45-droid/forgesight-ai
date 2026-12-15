@@ -42,7 +42,9 @@ def upgrade() -> None:
     op.create_index(
         "ix_quality_forecasts_tenant_id", "quality_forecasts", ["tenant_id"], unique=False
     )
-    op.create_index("ix_quality_forecasts_asset_id", "quality_forecasts", ["asset_id"], unique=False)
+    op.create_index(
+        "ix_quality_forecasts_asset_id", "quality_forecasts", ["asset_id"], unique=False
+    )
 
     op.create_table(
         "adaptive_inspection_plans",

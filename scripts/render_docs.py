@@ -1,4 +1,4 @@
-"""Build the eight consolidated, print-ready ForgeSight AI PDF deliverables."""
+"""Build the five canonical, print-ready ForgeSight AI PDF deliverables."""
 
 from __future__ import annotations
 
@@ -10,73 +10,44 @@ from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CONSOLIDATED_DIR = ROOT / "docs" / "consolidated"
-GUIDES_DIR = ROOT / "docs" / "guides"
+DOCS_DIR = ROOT / "docs"
 OUT = ROOT / "docs" / "pdf"
 
 DOCUMENTS: dict[str, tuple[Path, str, str, str, str]] = {
     "ForgeSight_01_Business_Requirements_Document": (
-        CONSOLIDATED_DIR / "01_Complete_Business_Requirements_Document.md",
+        DOCS_DIR / "01_Business_Requirements_Document.md",
         "FS-DOC-01",
         "Complete Business Requirements Document (BRD)",
-        "1.0 (Consolidated Baseline)",
-        "2026-12-11",
+        "2.0 (Production Target; Baseline Explicit)",
+        "2026-12-15",
     ),
     "ForgeSight_02_User_Stories_and_Acceptance_Criteria": (
-        CONSOLIDATED_DIR / "02_User_Stories_and_Acceptance_Criteria.md",
+        DOCS_DIR / "02_User_Stories_and_Acceptance_Criteria.md",
         "FS-DOC-02",
         "User Stories and Acceptance Criteria",
-        "1.0 (Consolidated Baseline)",
-        "2026-12-11",
+        "2.0 (Production Target; Baseline Explicit)",
+        "2026-12-15",
     ),
     "ForgeSight_03_Frontend_Development_Specification": (
-        CONSOLIDATED_DIR / "03_Frontend_Development_Specification.md",
+        DOCS_DIR / "03_Frontend_Development_Specification.md",
         "FS-DOC-03",
         "Frontend Development and Technical Specification",
-        "1.0 (Consolidated Baseline)",
-        "2026-12-11",
+        "2.0 (Production Target; Baseline Explicit)",
+        "2026-12-15",
     ),
     "ForgeSight_04_Backend_Development_Specification": (
-        CONSOLIDATED_DIR / "04_Backend_Development_Specification.md",
+        DOCS_DIR / "04_Backend_Development_Specification.md",
         "FS-DOC-04",
         "Backend Development and Technical Specification",
-        "1.0 (Consolidated Baseline)",
-        "2026-12-11",
+        "2.0 (Production Target; Baseline Explicit)",
+        "2026-12-15",
     ),
     "ForgeSight_05_Overall_Technology_Stack": (
-        CONSOLIDATED_DIR / "05_Overall_Technology_Stack.md",
+        DOCS_DIR / "05_Overall_Technology_Stack.md",
         "FS-DOC-05",
         "Overall Technology Stack",
-        "1.0 (Consolidated Baseline)",
-        "2026-12-11",
-    ),
-    "ForgeSight_06_System_Architecture_and_Design": (
-        CONSOLIDATED_DIR / "06_System_Architecture_and_Design.md",
-        "FS-DOC-06",
-        "System Architecture and Design",
-        "1.0 (Consolidated Baseline)",
-        "2026-12-11",
-    ),
-    "ForgeSight_07_Testing_and_QA_Strategy": (
-        CONSOLIDATED_DIR / "07_Testing_and_QA_Strategy.md",
-        "FS-DOC-07",
-        "Testing and Quality Assurance Strategy",
-        "1.0 (Consolidated Baseline)",
-        "2026-12-11",
-    ),
-    "ForgeSight_08_User_Guide_and_Project_Explanation": (
-        CONSOLIDATED_DIR / "08_Complete_User_Guide_and_Project_Explanation.md",
-        "FS-DOC-08",
-        "Complete ForgeSight AI User Guide and Project Explanation",
-        "1.0 (Consolidated Baseline)",
-        "2026-12-11",
-    ),
-    "ForgeSight_Start_Stop_and_Usage_Guide": (
-        GUIDES_DIR / "FORGESIGHT_START_STOP_AND_USAGE_GUIDE.md",
-        "FS-GUIDE-01",
-        "Windows Startup, Usage & Safe Shutdown Guide",
-        "1.0 (Operational Runbook)",
-        "2026-12-12",
+        "2.0 (Production Target; Baseline Explicit)",
+        "2026-12-15",
     ),
 }
 
@@ -410,13 +381,13 @@ def build_html(
       <div class="cover-main">
         <p class="cover-kicker">CONTROLLED ENGINEERING DOCUMENTATION</p>
         <h1>{escape(title)}</h1>
-        <p class="cover-sub">Industrial Visual &amp; Process Quality Intelligence Platform — Local-Development Baseline</p>
+        <p class="cover-sub">Enterprise Industrial Visual &amp; Process Quality Intelligence and Predictive Breakdown Prevention Platform</p>
       </div>
       <table class="cover-meta">
         <tbody>
           <tr><th>Document ID</th><td>{escape(doc_id)}</td><th>Version</th><td>{escape(version)}</td></tr>
-          <tr><th>Status</th><td>Verified Local Baseline</td><th>Date</th><td>{escape(date_str)}</td></tr>
-          <tr><th>Scope Policy</th><td colspan="3">Local Development Only — Cloud &amp; Production Deployment Explicitly Out of Scope</td></tr>
+          <tr><th>Status</th><td>Production Requirement Baseline v2.0</td><th>Date</th><td>{escape(date_str)}</td></tr>
+          <tr><th>Scope Policy</th><td colspan="3">Dual-Environment Architecture — Local Developer Mode &amp; Enterprise Production Mode</td></tr>
         </tbody>
       </table>
     </header>
@@ -437,7 +408,7 @@ def build_html(
       font: 8pt 'Segoe UI', Arial, sans-serif;
     }}
     @top-right {{
-      content: "Local Development Baseline";
+      content: "Production Baseline v2.0";
       color: #5c7076;
       font: 8pt 'Segoe UI', Arial, sans-serif;
     }}

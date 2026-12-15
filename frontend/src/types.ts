@@ -412,9 +412,109 @@ export type SimulationRunRecord = {
   created_at: string
 }
 
-export type OidcPublicConfig = {
-  auth_mode: 'local' | 'hybrid' | 'keycloak'
-  oidc_enabled: boolean
-  issuer_url: string | null
-  client_id: string | null
+export type OtpChallengeStartResponse = {
+  status: 'otp_required'
+  challenge_id: string
+  masked_email: string
+  expires_in_seconds: number
+  resend_cooldown_seconds: number
+  max_attempts: number
+}
+
+export type RoleSummaryRecord = {
+  role_name: string
+  description: string
+  user_count: number
+  active_user_count: number
+  tenant_count: number
+}
+
+export type TenantSummaryRecord = {
+  tenant_id: string
+  tenant_name: string
+  status: string
+  created_at: string
+  user_count: number
+  active_user_count: number
+  asset_count: number
+  inspection_count: number
+  anomaly_count: number
+  unresolved_inspections: number
+  review_count: number
+  open_workflows: number
+  dataset_count: number
+  model_count: number
+  quality_memory_count: number
+  anomaly_rate: number
+}
+
+export type PlatformActivityRecord = {
+  id: string
+  tenant_id: string
+  actor: string
+  action: string
+  target_id: string
+  created_at: string
+}
+
+export type PlatformOverviewRecord = {
+  total_tenants: number
+  active_tenants: number
+  total_users: number
+  active_users: number
+  disabled_users: number
+  total_assets: number
+  total_inspections: number
+  unresolved_inspections: number
+  total_reviews: number
+  open_workflows: number
+  total_datasets: number
+  total_models: number
+  total_quality_memory_entries: number
+  role_summaries: RoleSummaryRecord[]
+  tenant_summaries: TenantSummaryRecord[]
+  recent_activity: PlatformActivityRecord[]
+}
+
+export type TenantDrilldownUserRecord = {
+  id: string
+  username: string
+  email: string
+  display_name: string
+  status: string
+  roles: string[]
+  created_at: string
+}
+
+export type TenantDrilldownRecord = {
+  summary: TenantSummaryRecord
+  by_inspection_status: Record<string, number>
+  reviews_by_disposition: Record<string, number>
+  role_counts: Record<string, number>
+  users: TenantDrilldownUserRecord[]
+  recent_activity: PlatformActivityRecord[]
+}
+
+export type OtpConfigRecord = {
+  otp_expiry_seconds: number
+  resend_cooldown_seconds: number
+  max_verification_attempts: number
+  lockout_duration_seconds: number
+  auto_unlock_enabled: boolean
+  updated_by: string
+  updated_at: string
+}
+
+export type OtpLockoutRecord = {
+  email: string
+  failed_attempts_total: number
+  locked_until: string | null
+  last_failed_at: string | null
+  unlocked_by: string | null
+  unlocked_at: string | null
+}
+
+export type OtpPolicyBundle = {
+  config: OtpConfigRecord
+  active_lockouts: OtpLockoutRecord[]
 }

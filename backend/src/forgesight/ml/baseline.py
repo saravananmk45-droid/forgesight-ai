@@ -133,7 +133,7 @@ def _patch_tile_scores(
 ) -> np.ndarray:
     z_scores = np.abs(descriptors - patch_center) / np.maximum(patch_scale, 0.015)
     # Collapse [luma, std, grad] feature channels with RMS norm per patch.
-    return np.sqrt(np.mean(z_scores**2, axis=-1))
+    return np.asarray(np.sqrt(np.mean(z_scores**2, axis=-1)), dtype=np.float64)
 
 
 def train_patch_model(

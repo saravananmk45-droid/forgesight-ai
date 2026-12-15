@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -11,6 +12,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 
 from forgesight.api import create_app
 from forgesight.config import Settings
@@ -33,7 +35,7 @@ def _structured_png(seed: int, anomaly: bool = False) -> bytes:
 
 
 @pytest.fixture()
-def s5_client(tmp_path: Path):
+def s5_client(tmp_path: Path) -> Iterator[TestClient]:
     train_dir = tmp_path / "train" / "normal"
     train_dir.mkdir(parents=True)
     for idx in range(3):
@@ -48,7 +50,7 @@ def s5_client(tmp_path: Path):
         rights_reference="synthetic",
     )
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="stage5-tenant",
         database_url=f"sqlite:///{(tmp_path / 'stage5.sqlite3').as_posix()}",
         storage_path=tmp_path / "storage",

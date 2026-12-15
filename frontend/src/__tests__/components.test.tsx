@@ -1,28 +1,84 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { InspectionDetail } from '../components/InspectionDetail'
 import { Login } from '../components/Login'
 import { Overview } from '../components/Overview'
+import { SignInHelpView } from '../pages/SignInHelpView'
+import { VerifyOtpPage } from '../pages/VerifyOtpPage'
 import type { Inspection } from '../types'
 import { hasAnyPermission, statusLabel } from '../utils/format'
 
 describe('ForgeSight UI components', () => {
-  it('supports API key default and username/password login toggle', async () => {
-    const onLoginKey = vi.fn().mockResolvedValue(undefined)
-    const onLoginUser = vi.fn().mockResolvedValue(undefined)
-    render(<Login onLoginKey={onLoginKey} onLoginUser={onLoginUser} />)
+  afterEach(() => {
+    cleanup()
+  })
 
-    const keyInput = screen.getByLabelText('Workspace API key')
-    expect(keyInput).toBeInTheDocument()
-    fireEvent.change(keyInput, { target: { value: 'a'.repeat(32) } })
-    fireEvent.click(screen.getByRole('button', { name: /Sign in/i }))
-    await waitFor(() => expect(onLoginKey).toHaveBeenCalledWith('a'.repeat(32)))
+  it('renders Email Address + Password + Sign In and How to Sign In link without SSO button or Workspace API key', async () => {
+    const onStartOtp = vi.fn().mockResolvedValue(undefined)
+    const onOpenHelp = vi.fn()
+    render(<Login onStartOtp={onStartOtp} onOpenHelp={onOpenHelp} />)
 
-    fireEvent.click(screen.getByRole('tab', { name: 'User account' }))
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'qe.carol' } })
+    expect(screen.queryByRole('button', { name: /Sign in with Keycloak/i })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Workspace API key/i)).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'qe.carol@plant.local' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'SecretPass123!' } })
-    fireEvent.click(screen.getByRole('button', { name: /Sign in/i }))
-    await waitFor(() => expect(onLoginUser).toHaveBeenCalledWith('qe.carol', 'SecretPass123!'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
+
+    await waitFor(() =>
+      expect(onStartOtp).toHaveBeenCalledWith('qe.carol@plant.local', 'SecretPass123!'),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to Sign In?' }))
+    expect(onOpenHelp).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders dedicated VerifyOtpPage with expiry timer, Resend OTP, and Verify OTP submission', async () => {
+    const onVerifyOtp = vi.fn().mockResolvedValue(undefined)
+    const onResendOtp = vi.fn().mockResolvedValue({
+      status: 'otp_required' as const,
+      challenge_id: 'ch-999',
+      masked_email: 'q***l@plant.local',
+      expires_in_seconds: 300,
+      resend_cooldown_seconds: 60,
+      max_attempts: 3,
+    })
+    render(
+      <VerifyOtpPage
+        challenge={{
+          status: 'otp_required',
+          challenge_id: 'ch-123',
+          masked_email: 'q***l@plant.local',
+          expires_in_seconds: 300,
+          resend_cooldown_seconds: 0,
+          max_attempts: 3,
+        }}
+        onVerifyOtp={onVerifyOtp}
+        onResendOtp={onResendOtp}
+        onBackToSignIn={vi.fn()}
+        onOpenHelp={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('5:00')).toBeInTheDocument()
+    expect(screen.getAllByText(/q\*\*\*l@plant\.local/).length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.change(screen.getByLabelText('6-digit Email OTP'), { target: { value: '482910' } })
+    fireEvent.click(screen.getByRole('button', { name: /Verify OTP/i }))
+    await waitFor(() => expect(onVerifyOtp).toHaveBeenCalledWith('ch-123', '482910'))
+
+    fireEvent.click(screen.getByRole('button', { name: /Resend OTP/i }))
+    await waitFor(() => expect(onResendOtp).toHaveBeenCalledWith('ch-123'))
+  })
+
+  it('renders public SignInHelpView explaining /admin, Email OTP, and role dashboards without secrets', () => {
+    const onBack = vi.fn()
+    render(<SignInHelpView onBackToSignIn={onBack} />)
+    expect(screen.getByRole('heading', { name: 'How to Sign In to ForgeSight AI' })).toBeInTheDocument()
+    expect(screen.getByText(/Credential Entry at \/admin/i)).toBeInTheDocument()
+    expect(screen.getByText('2. Email OTP Verification')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Back to Sign In/i }))
+    expect(onBack).toHaveBeenCalledTimes(1)
   })
 
   it('renders honest overview states with zero fake counts when unavailable', () => {

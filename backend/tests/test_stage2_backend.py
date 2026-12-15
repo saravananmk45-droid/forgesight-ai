@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
+from typing import cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from forgesight.api import create_app
@@ -48,9 +52,9 @@ def _login_user(client: TestClient, username: str, password: str) -> dict[str, s
 
 
 @pytest.fixture()
-def s2_client(tmp_path: Path):
+def s2_client(tmp_path: Path) -> Iterator[TestClient]:
     settings = Settings(
-        app_api_key=TEST_KEY,
+        app_api_key=SecretStr(TEST_KEY),
         tenant_id="stage2-tenant",
         database_url=f"sqlite:///{(tmp_path / 'stage2.sqlite3').as_posix()}",
         storage_path=tmp_path / "storage",
@@ -146,7 +150,7 @@ def test_user_admin_status_revocation_and_tenant_governance(s2_client: TestClien
         _ = alice_headers
 
     # Seed platform_super_admin directly in DB to verify tenant endpoints
-    with s2_client.app.state.session_factory.begin() as db:
+    with cast(FastAPI, s2_client.app).state.session_factory.begin() as db:
         ensure_tenant_and_rbac(db, "stage2-tenant")
         super_role = db.scalar(select(Role).where(Role.name == "platform_super_admin"))
         assert super_role is not None

@@ -33,7 +33,14 @@ class Settings(BaseSettings):
     keycloak_audience: str = "forgesight-frontend"
     keycloak_jwks_url: str = ""
     keycloak_client_id: str = "forgesight-frontend"
+    keycloak_backend_client_id: str = "forgesight-backend"
     keycloak_client_secret: SecretStr | None = None
+    keycloak_smtp_host: str = ""
+    keycloak_smtp_port: int = Field(default=587, ge=1, le=65535)
+    keycloak_smtp_user: str = ""
+    keycloak_smtp_from: str = ""
+    keycloak_smtp_password: SecretStr | None = None
+    keycloak_smtp_use_tls: bool = True
     keycloak_jwks_cache_ttl_seconds: int = Field(default=300, ge=10, le=86400)
     auth_rate_limit_max_attempts: int = Field(default=10, ge=1, le=1000)
     auth_rate_limit_window_seconds: int = Field(default=300, ge=10, le=3600)
