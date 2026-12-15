@@ -18,35 +18,35 @@ DOCUMENTS: dict[str, tuple[Path, str, str, str, str]] = {
         DOCS_DIR / "01_Business_Requirements_Document.md",
         "FS-DOC-01",
         "Complete Business Requirements Document (BRD)",
-        "2.0 (Production Target; Baseline Explicit)",
+        "2.0 (Local End-to-End Target; Baseline Explicit)",
         "2026-12-15",
     ),
     "ForgeSight_02_User_Stories_and_Acceptance_Criteria": (
         DOCS_DIR / "02_User_Stories_and_Acceptance_Criteria.md",
         "FS-DOC-02",
         "User Stories and Acceptance Criteria",
-        "2.0 (Production Target; Baseline Explicit)",
+        "2.0 (Local End-to-End Target; Baseline Explicit)",
         "2026-12-15",
     ),
     "ForgeSight_03_Frontend_Development_Specification": (
         DOCS_DIR / "03_Frontend_Development_Specification.md",
         "FS-DOC-03",
         "Frontend Development and Technical Specification",
-        "2.0 (Production Target; Baseline Explicit)",
+        "2.0 (Local End-to-End Target; Baseline Explicit)",
         "2026-12-15",
     ),
     "ForgeSight_04_Backend_Development_Specification": (
         DOCS_DIR / "04_Backend_Development_Specification.md",
         "FS-DOC-04",
         "Backend Development and Technical Specification",
-        "2.0 (Production Target; Baseline Explicit)",
+        "2.0 (Local End-to-End Target; Baseline Explicit)",
         "2026-12-15",
     ),
     "ForgeSight_05_Overall_Technology_Stack": (
         DOCS_DIR / "05_Overall_Technology_Stack.md",
         "FS-DOC-05",
         "Overall Technology Stack",
-        "2.0 (Production Target; Baseline Explicit)",
+        "2.0 (Local End-to-End Target; Baseline Explicit)",
         "2026-12-15",
     ),
 }
@@ -381,13 +381,13 @@ def build_html(
       <div class="cover-main">
         <p class="cover-kicker">CONTROLLED ENGINEERING DOCUMENTATION</p>
         <h1>{escape(title)}</h1>
-        <p class="cover-sub">Enterprise Industrial Visual &amp; Process Quality Intelligence and Predictive Breakdown Prevention Platform</p>
+        <p class="cover-sub">Enterprise Industrial Visual &amp; Process Quality Intelligence &amp; Predictive Breakdown Prevention Platform — 100% Local End-to-End Architecture</p>
       </div>
       <table class="cover-meta">
         <tbody>
           <tr><th>Document ID</th><td>{escape(doc_id)}</td><th>Version</th><td>{escape(version)}</td></tr>
-          <tr><th>Status</th><td>Production Requirement Baseline v2.0</td><th>Date</th><td>{escape(date_str)}</td></tr>
-          <tr><th>Scope Policy</th><td colspan="3">Dual-Environment Architecture — Local Developer Mode &amp; Enterprise Production Mode</td></tr>
+          <tr><th>Status</th><td>Local End-to-End Requirement Baseline v2.0</td><th>Date</th><td>{escape(date_str)}</td></tr>
+          <tr><th>Scope Policy</th><td colspan="3">100% End-to-End Local Execution (Keycloak, Postgres/SQLite, Redis, Mailpit, Gemini API) — Cloud Deployment Out of Scope</td></tr>
         </tbody>
       </table>
     </header>
@@ -408,7 +408,7 @@ def build_html(
       font: 8pt 'Segoe UI', Arial, sans-serif;
     }}
     @top-right {{
-      content: "Production Baseline v2.0";
+      content: "Local E2E Target v2.0";
       color: #5c7076;
       font: 8pt 'Segoe UI', Arial, sans-serif;
     }}
