@@ -80,15 +80,15 @@ def seed_demo(demo_dir: Path, *, reset: bool = False) -> dict[str, str]:
                 return {"database": str(db_path), "status": "already_seeded"}
 
             demo_users = [
-                ("demo.admin", "demo-admin@example.invalid", "[DEMO] Factory Admin", "factory_admin"),
+                ("demo.admin", "demo-admin@example.invalid", "[DEMO] Factory Admin", "plant_admin"),
                 (
                     "demo.quality",
                     "demo-quality@example.invalid",
                     "[DEMO] Quality Engineer",
                     "quality_engineer",
                 ),
-                ("demo.operator", "demo-operator@example.invalid", "[DEMO] Line Operator", "operator"),
-                ("demo.auditor", "demo-auditor@example.invalid", "[DEMO] Internal Auditor", "auditor"),
+                ("demo.operator", "demo-operator@example.invalid", "[DEMO] Line Operator", "machine_operator"),
+                ("demo.auditor", "demo-auditor@example.invalid", "[DEMO] Internal Auditor", "compliance_auditor"),
             ]
             for username, email, display_name, role_name in demo_users:
                 user = UserAccount(

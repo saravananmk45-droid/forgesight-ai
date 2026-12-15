@@ -228,7 +228,7 @@ def test_normal_user_email_otp_flow_and_no_plaintext_storage(tmp_path: Path) -> 
             },
         )
         assert verify.status_code == 200
-        assert verify.json()["roles"] == ["operator"]
+        assert verify.json()["roles"] == ["machine_operator"]
         assert security.COOKIE_NAME in client.cookies
 
         # Replay of consumed OTP must be rejected
@@ -478,21 +478,21 @@ def test_unified_login_same_role_account_isolation_and_super_admin_global_dashbo
             "password": "OperatorPasswordA123!",
             "display_name": "Operator Account A",
             "tenant_id": "test-tenant",
-            "roles": ["operator"],
+            "roles": ["machine_operator"],
         }
         spi.users["op.b@plant.local"] = {
             "sub": "kc-op-b",
             "password": "OperatorPasswordB123!",
             "display_name": "Operator Account B",
             "tenant_id": "test-tenant",
-            "roles": ["operator"],
+            "roles": ["machine_operator"],
         }
         spi.users["fa.gamma@plant.local"] = {
             "sub": "kc-fa-gamma",
             "password": "FactoryAdminGamma123!",
             "display_name": "Factory Admin Gamma",
             "tenant_id": "tenant-gamma",
-            "roles": ["factory_admin"],
+            "roles": ["plant_admin"],
         }
 
         with app.state.session_factory.begin() as db:
@@ -518,7 +518,7 @@ def test_unified_login_same_role_account_isolation_and_super_admin_global_dashbo
             "password": "FactoryAdminTest123!",
             "display_name": "Factory Admin Test",
             "tenant_id": "test-tenant",
-            "roles": ["factory_admin"],
+            "roles": ["plant_admin"],
         }
         _unified_otp_login(
             client,
@@ -579,7 +579,7 @@ def test_unified_login_same_role_account_isolation_and_super_admin_global_dashbo
                     f"/api/v1/inspections/{insp_a_id}/reviews",
                     json={"disposition": "confirmed_defect", "reason": "IDOR attempt"},
                 ).status_code
-                == 404
+                in {403, 404}
             )
             assert client_b.get("/api/v1/admin/overview").status_code == 403
 

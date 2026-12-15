@@ -33,6 +33,7 @@ class Tenant(Base):
     id: Mapped[str] = mapped_column(String(100), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=365)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
     )
@@ -100,6 +101,7 @@ class UserAccount(Base):
         DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False
     )
 
+
     role_assignments: Mapped[list["UserRoleAssignment"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
@@ -128,6 +130,8 @@ class ExternalIdentity(Base):
     issuer: Mapped[str] = mapped_column(String(300), nullable=False)
     subject: Mapped[str] = mapped_column(String(255), nullable=False)
     email_at_link: Mapped[str] = mapped_column(String(255), nullable=False)
+    plant_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    zone_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     last_authenticated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -177,7 +181,7 @@ class Asset(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "external_id", name="uq_asset_tenant_external"),
         CheckConstraint(
-            "asset_type IN ('plant', 'line', 'workstation', 'machine')",
+            "asset_type IN ('plant', 'line', 'zone', 'workstation', 'machine')",
             name="ck_asset_type",
         ),
         CheckConstraint(
@@ -194,6 +198,7 @@ class Asset(Base):
     external_id: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     asset_type: Mapped[str] = mapped_column(String(40), nullable=False, default="workstation")
+    manufacturing_stage: Mapped[str | None] = mapped_column(String(40), nullable=True)
     lifecycle_status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
@@ -552,6 +557,10 @@ class Inspection(Base):
     asset_id: Mapped[str] = mapped_column(
         ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False
     )
+    source_track: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="manual_upload"
+    )
+    camera_stream_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     source_id: Mapped[str] = mapped_column(String(200), nullable=False)
     product_code: Mapped[str] = mapped_column(String(100), nullable=False)
     batch_id: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -910,6 +919,8 @@ class AuditEvent(Base):
     actor: Mapped[str] = mapped_column(String(200), nullable=False)
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     target_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    event_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, nullable=False
     )
@@ -1010,4 +1021,220 @@ class OtpLockout(Base):
     unlocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False
+    )
+
+
+class CameraStream(Base):
+    """Registered live camera stream (RTSP/ONVIF, USB webcam, or local MP4 simulator)."""
+
+    __tablename__ = "camera_streams"
+    __table_args__ = (
+        CheckConstraint(
+            "protocol IN ('rtsp', 'onvif', 'webcam', 'mp4_simulator')",
+            name="ck_camera_stream_protocol",
+        ),
+        CheckConstraint(
+            "status IN ('live', 'degraded', 'offline', 'paused')",
+            name="ck_camera_stream_status",
+        ),
+        Index("ix_camera_streams_tenant_machine", "tenant_id", "machine_asset_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    machine_asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    protocol: Mapped[str] = mapped_column(String(30), nullable=False, default="mp4_simulator")
+    stream_uri: Mapped[str] = mapped_column(String(500), nullable=False)
+    target_fps: Mapped[float] = mapped_column(Float, nullable=False, default=2.0)
+    screening_threshold: Mapped[float] = mapped_column(Float, nullable=False, default=0.35)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="live")
+    last_frame_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class ZoneTerminal(Base):
+    """Shop-floor HMI & PA audio terminal bound to a Zone for <2s containment alerts."""
+
+    __tablename__ = "zone_terminals"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "terminal_code", name="uq_zone_terminal_code"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    zone_asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    terminal_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    tts_voice: Mapped[str] = mapped_column(String(80), nullable=False, default="en-US")
+    tts_rate: Mapped[float] = mapped_column(Float, nullable=False, default=0.95)
+    qe_emails_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    maint_emails_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    ws_connected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class MediaArtifact(Base):
+    """Immutable SHA-256 tracked image, video, keyframe, or clip artifact in local storage."""
+
+    __tablename__ = "media_artifacts"
+    __table_args__ = (
+        CheckConstraint(
+            "artifact_type IN ('raw_image', 'raw_video', 'keyframe', "
+            "'annotated_frame', 'event_clip')",
+            name="ck_media_artifact_type",
+        ),
+        Index("ix_media_artifacts_inspection", "inspection_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    inspection_id: Mapped[str] = mapped_column(
+        ForeignKey("inspections.id", ondelete="CASCADE"), nullable=False
+    )
+    artifact_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    storage_rel_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    width_px: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    height_px: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    frame_timestamp_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class GeminiAnalysis(Base):
+    """Structured Stage 2 Google Gemini multimodal reasoning output with epistemic tag."""
+
+    __tablename__ = "gemini_analyses"
+    __table_args__ = (
+        CheckConstraint(
+            "severity IN ('INFO', 'WARNING', 'CRITICAL_STOP')",
+            name="ck_gemini_severity",
+        ),
+        CheckConstraint(
+            "status IN ('completed', 'fallback_human_review')",
+            name="ck_gemini_status",
+        ),
+        Index("ix_gemini_inspection", "inspection_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    inspection_id: Mapped[str] = mapped_column(
+        ForeignKey("inspections.id", ondelete="CASCADE"), nullable=False
+    )
+    gemini_model: Mapped[str] = mapped_column(String(80), nullable=False)
+    prompt_version: Mapped[str] = mapped_column(String(40), nullable=False, default="v2.0")
+    schema_version: Mapped[str] = mapped_column(String(40), nullable=False, default="2026-12")
+    defect_category: Mapped[str] = mapped_column(String(60), nullable=False)
+    severity: Mapped[str] = mapped_column(String(20), nullable=False)
+    confidence_score: Mapped[float] = mapped_column(Float, nullable=False)
+    visual_citations_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    advisory_hypotheses_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    containment_actions_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    visual_evidence_summary: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_response_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="completed")
+    latency_ms: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class AlertEvent(Base):
+    """Sub-2-second shop-floor containment alert with SLA milestone timestamps."""
+
+    __tablename__ = "alert_events"
+    __table_args__ = (
+        CheckConstraint(
+            "severity IN ('INFO', 'WARNING', 'CRITICAL_STOP')",
+            name="ck_alert_event_severity",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'acknowledged', 'escalated', 'resolved')",
+            name="ck_alert_event_status",
+        ),
+        Index("ix_alert_events_tenant_status", "tenant_id", "status", "detected_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    zone_asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    machine_asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    inspection_id: Mapped[str] = mapped_column(
+        ForeignKey("inspections.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    gemini_analysis_id: Mapped[str | None] = mapped_column(
+        ForeignKey("gemini_analyses.id", ondelete="SET NULL"), nullable=True
+    )
+    severity: Mapped[str] = mapped_column(String(20), nullable=False)
+    defect_category: Mapped[str] = mapped_column(String(60), nullable=False)
+    dedup_key: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    deduplicated_parent_id: Mapped[str | None] = mapped_column(
+        ForeignKey("alert_events.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    acknowledged_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    machine_stopped_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ack_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class NotificationDelivery(Base):
+    """Per-channel (email, ws_hmi, tts_pa) delivery audit & latency record."""
+
+    __tablename__ = "notification_deliveries"
+    __table_args__ = (
+        CheckConstraint(
+            "channel IN ('email', 'ws_hmi', 'tts_pa')",
+            name="ck_notification_channel",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'sent', 'failed', 'retried', 'deduplicated')",
+            name="ck_notification_delivery_status",
+        ),
+        Index("ix_notification_deliveries_alert", "alert_event_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    alert_event_id: Mapped[str] = mapped_column(
+        ForeignKey("alert_events.id", ondelete="CASCADE"), nullable=False
+    )
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    recipient: Mapped[str] = mapped_column(String(254), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    latency_ms: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dispatched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
     )

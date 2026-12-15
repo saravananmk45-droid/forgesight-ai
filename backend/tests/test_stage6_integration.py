@@ -121,7 +121,7 @@ def test_end_to_end_cross_layer_integration_and_latency_sla(tmp_path: Path) -> N
             meas_ids.append(m_resp.json()["id"])
 
         # Register users & deploy ModelVersion via SoD
-        for uname, role in [("ml.i", "ai_ml_engineer"), ("qe.i", "quality_engineer")]:
+        for uname, role in [("ml.i", "ml_engineer"), ("qe.i", "quality_engineer")]:
             assert (
                 client.post(
                     "/api/v1/users",

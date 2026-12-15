@@ -42,7 +42,12 @@ from forgesight.otp import (
     verify_credentials_with_keycloak,
     verify_email_otp_challenge,
 )
-from forgesight.rbac import BOOTSTRAP_ROLES, ROLE_PERMISSIONS, ensure_tenant_and_rbac
+from forgesight.rbac import (
+    BOOTSTRAP_ROLES,
+    ROLE_PERMISSIONS,
+    ensure_tenant_and_rbac,
+    normalize_role_name,
+)
 from forgesight.routers.deps import (
     PrincipalDep,
     SessionDep,
@@ -62,6 +67,7 @@ from forgesight.schemas import (
     OtpPolicyBundleRead,
     PlatformActivityRead,
     PlatformOverviewRead,
+    RegisterRequest,
     RoleRead,
     RoleSummaryRead,
     TenantCreate,
@@ -135,7 +141,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict[s
         window_seconds=settings.auth_rate_limit_window_seconds,
     )
 
-    actor = "local-operator"
+    actor = "dev-service-account"
     user_id: str | None = None
     roles: tuple[str, ...] = BOOTSTRAP_ROLES
 
@@ -715,12 +721,74 @@ def unlock_otp_lockout(
     return OtpLockoutRead.model_validate(lockout)
 
 
+@router.post("/auth/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
+def register_user(
+    payload: RegisterRequest,
+    request: Request,
+    session: SessionDep,
+) -> UserRead:
+    """Self-service onboarding endpoint wired from the /register Sign-Up UI."""
+    settings: Settings = request.app.state.settings
+    tenant_id = settings.tenant_id
+    ensure_tenant_and_rbac(session, tenant_id)
+    session.flush()
+    canonical_role = normalize_role_name(payload.requested_role)
+    role_row = session.scalar(select(Role).where(Role.name == canonical_role))
+    if role_row is None:
+        raise HTTPException(status_code=422, detail="Requested role is invalid")
+    user = UserAccount(
+        tenant_id=tenant_id,
+        username=payload.employee_id.strip().lower(),
+        email=payload.email.strip().lower(),
+        display_name=payload.full_name.strip(),
+        email_verified=True,
+        password_hash=hash_password(payload.password),
+        status="active",
+    )
+    session.add(user)
+    try:
+        session.flush()
+        session.add(
+            UserRoleAssignment(
+                tenant_id=tenant_id,
+                user_id=user.id,
+                role_id=role_row.id,
+                assigned_by=f"self_register:{payload.shift}",
+            )
+        )
+        session.add(
+            AuditEvent(
+                tenant_id=tenant_id,
+                actor=user.username,
+                action="auth.registered",
+                target_id=user.id,
+            )
+        )
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this Employee ID or work email already exists",
+        ) from exc
+
+    stored = session.scalar(
+        select(UserAccount)
+        .options(joinedload(UserAccount.role_assignments).joinedload(UserRoleAssignment.role))
+        .where(UserAccount.id == user.id)
+    )
+    assert stored is not None
+    return _user_read(stored)
+
+
 @router.get("/auth/session")
 def session_status(principal: PrincipalDep) -> dict[str, object]:
     return {
         "status": "authenticated",
         "actor": principal.actor,
         "tenant_id": principal.tenant_id,
+        "plant_id": principal.plant_id,
+        "zone_ids": list(principal.zone_ids),
         "roles": list(principal.roles),
         "permissions": sorted(principal.permissions),
     }
@@ -758,7 +826,7 @@ def create_user(
     principal: UsersManageDep,
 ) -> UserRead:
     tenant_id = principal.tenant_id
-    requested_roles = sorted(set(payload.roles))
+    requested_roles = sorted({normalize_role_name(name) for name in payload.roles})
     unknown_roles = [name for name in requested_roles if name not in ROLE_PERMISSIONS]
     if unknown_roles:
         raise HTTPException(

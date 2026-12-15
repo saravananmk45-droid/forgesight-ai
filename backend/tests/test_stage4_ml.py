@@ -215,7 +215,7 @@ def test_deployed_model_version_linked_to_predictions(tmp_path: Path) -> None:
                     "email": "ml@local",
                     "display_name": "ML S4",
                     "password": "LongSecurePassword!123",
-                    "roles": ["ai_ml_engineer"],
+                    "roles": ["ml_engineer"],
                 },
                 headers=headers,
             ).status_code

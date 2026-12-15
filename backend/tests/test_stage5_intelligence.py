@@ -77,7 +77,7 @@ def test_six_intelligence_pillars_and_safety_guards(s5_client: TestClient) -> No
                 "email": "ml@local",
                 "display_name": "ML Eng",
                 "password": "LongSecurePassword!123",
-                "roles": ["ai_ml_engineer"],
+                "roles": ["ml_engineer"],
             },
             headers=h,
         ).status_code

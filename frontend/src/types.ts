@@ -2,6 +2,8 @@ export type SessionInfo = {
   status: string
   actor: string
   tenant_id: string
+  plant_id?: string | null
+  zone_ids?: string[]
   roles: string[]
   permissions: string[]
 }
@@ -517,4 +519,171 @@ export type OtpLockoutRecord = {
 export type OtpPolicyBundle = {
   config: OtpConfigRecord
   active_lockouts: OtpLockoutRecord[]
+}
+
+export type CanonicalRole =
+  | 'platform_super_admin'
+  | 'plant_admin'
+  | 'quality_engineer'
+  | 'machine_operator'
+  | 'maintenance_engineer'
+  | 'ml_engineer'
+  | 'compliance_auditor'
+
+export type RegisterPayload = {
+  full_name: string
+  email: string
+  employee_id: string
+  password: string
+  requested_role: Exclude<CanonicalRole, 'platform_super_admin'>
+  plant_id: string
+  zone_ids: string[]
+  shift: 'day_a' | 'swing_b' | 'night_c'
+}
+
+export type CameraStreamRecord = {
+  id: string
+  machine_asset_id: string
+  machine_external_id: string
+  zone_external_id: string | null
+  name: string
+  protocol: 'rtsp' | 'onvif' | 'webcam' | 'mp4_simulator'
+  stream_uri_redacted: string
+  target_fps: number
+  screening_threshold: number
+  status: 'live' | 'degraded' | 'offline' | 'paused'
+  last_frame_at: string | null
+  consecutive_failures: number
+  created_at: string
+}
+
+export type ZoneTerminalRecord = {
+  id: string
+  zone_asset_id: string
+  zone_external_id: string
+  terminal_code: string
+  tts_voice: string
+  tts_rate: number
+  qe_emails: string[]
+  maint_emails: string[]
+  ws_connected: boolean
+  last_heartbeat_at: string | null
+  created_at: string
+}
+
+export type MediaArtifactRecord = {
+  id: string
+  inspection_id: string
+  artifact_type: string
+  mime_type: string
+  byte_size: number
+  sha256: string
+  width_px: number
+  height_px: number
+  duration_ms: number | null
+  fps: number | null
+  frame_timestamp_ms: number | null
+  created_at: string
+}
+
+export type GeminiAnalysisRecord = {
+  id: string
+  inspection_id: string
+  gemini_model: string
+  prompt_version: string
+  schema_version: string
+  defect_category: string
+  severity: 'INFO' | 'WARNING' | 'CRITICAL_STOP'
+  confidence_score: number
+  visual_citations: {
+    bounding_boxes?: Array<{
+      label: string
+      ymin: number
+      xmin: number
+      ymax: number
+      xmax: number
+      frame_index: number
+    }>
+    video_timestamps?: Array<{
+      start_ms: number
+      end_ms: number
+      observation: string
+    }>
+  }
+  advisory_hypotheses: Array<{
+    hypothesis: string
+    supporting_signals?: string[]
+    advisory_unconfirmed: boolean
+  }>
+  containment_actions: string[]
+  visual_evidence_summary: string
+  raw_response_sha256: string
+  status: string
+  latency_ms: number
+  created_at: string
+}
+
+export type NotificationDeliveryRecord = {
+  id: string
+  alert_event_id: string
+  channel: string
+  recipient: string
+  status: string
+  retry_count: number
+  latency_ms: number
+  error_detail: string | null
+  dispatched_at: string
+}
+
+export type AlertEventRecord = {
+  id: string
+  zone_external_id: string | null
+  machine_external_id: string
+  inspection_id: string
+  gemini_analysis_id: string | null
+  severity: 'INFO' | 'WARNING' | 'CRITICAL_STOP'
+  defect_category: string
+  deduplicated_parent_id: string | null
+  status: 'open' | 'acknowledged' | 'escalated' | 'resolved'
+  detected_at: string
+  acknowledged_by: string | null
+  acknowledged_at: string | null
+  machine_stopped_at: string | null
+  ack_note: string | null
+  resolved_by: string | null
+  resolved_at: string | null
+  resolution_note: string | null
+  deliveries: NotificationDeliveryRecord[]
+}
+
+export type ZoneWsAlertPayload = {
+  event_type: string
+  alert_id?: string
+  zone_id: string
+  machine_id?: string
+  inspection_id?: string
+  defect_category?: string
+  severity: 'INFO' | 'WARNING' | 'CRITICAL_STOP'
+  tts_announcement: string
+  advisory_summary?: string
+  snapshot_url?: string
+  detected_at?: string
+}
+
+export type AuditChainVerification = {
+  tenant_id: string
+  total_events: number
+  chained_events: number
+  chain_valid: boolean
+  broken_event_ids: string[]
+}
+
+export type AlertSlaReport = {
+  tenant_id: string
+  total_alerts: number
+  open_alerts: number
+  acknowledged_alerts: number
+  resolved_alerts: number
+  avg_ack_seconds: number
+  avg_resolve_seconds: number
 }

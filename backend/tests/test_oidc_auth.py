@@ -184,7 +184,7 @@ def test_oidc_session_exchange_sets_httponly_cookie_and_revokes_on_logout(
     tmp_path: Path, jwks_server: EphemeralJWKSServer
 ) -> None:
     jti = str(uuid4())
-    token = jwks_server.sign(_base_claims(jti=jti, realm_access={"roles": ["plant_manager"]}))
+    token = jwks_server.sign(_base_claims(jti=jti, realm_access={"roles": ["plant_admin"]}))
     with _oidc_client(tmp_path, jwks_server, auth_mode="keycloak") as (client, app):
         cfg = client.get("/api/v1/auth/oidc/config")
         assert cfg.status_code == 200
@@ -203,7 +203,7 @@ def test_oidc_session_exchange_sets_httponly_cookie_and_revokes_on_logout(
         )
         assert exch.status_code == 200
         assert exch.json()["status"] == "authenticated"
-        assert exch.json()["roles"] == ["plant_manager"]
+        assert exch.json()["roles"] == ["plant_admin"]
 
         session_resp = client.get("/api/v1/auth/session")
         assert session_resp.status_code == 200
@@ -292,7 +292,7 @@ def test_cross_tenant_denial_and_dynamic_tenant_isolation(
                 email="a.eng@forgesight.local",
                 preferred_username="a.eng@forgesight.local",
                 tenant_id="plant-a",
-                realm_access={"roles": ["factory_admin"]},
+                realm_access={"roles": ["plant_admin"]},
             )
         )
         tok_b = jwks_server.sign(
@@ -301,7 +301,7 @@ def test_cross_tenant_denial_and_dynamic_tenant_isolation(
                 email="b.eng@forgesight.local",
                 preferred_username="b.eng@forgesight.local",
                 tenant_id="plant-b",
-                realm_access={"roles": ["factory_admin"]},
+                realm_access={"roles": ["plant_admin"]},
             )
         )
         # Create asset inside plant-a via user A
@@ -328,7 +328,7 @@ def test_cross_tenant_denial_and_dynamic_tenant_isolation(
                 email="a.eng@forgesight.local",
                 preferred_username="a.eng@forgesight.local",
                 tenant_id="plant-b",
-                realm_access={"roles": ["factory_admin"]},
+                realm_access={"roles": ["plant_admin"]},
             )
         )
         spoof_resp = client.get("/api/v1/assets", headers={"Authorization": f"Bearer {spoof}"})
@@ -443,7 +443,7 @@ def test_platform_admin_role_mapping_permissions_and_tenant_admin_isolation(
             email="op.line1@forgesight.local",
             preferred_username="op.line1@forgesight.local",
             tenant_id="default",
-            realm_access={"roles": ["operator"]},
+            realm_access={"roles": ["machine_operator"]},
         )
     )
 

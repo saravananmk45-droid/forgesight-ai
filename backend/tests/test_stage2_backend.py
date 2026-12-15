@@ -73,7 +73,7 @@ def test_user_admin_status_revocation_and_tenant_governance(s2_client: TestClien
     roles_resp = s2_client.get("/api/v1/roles")
     assert roles_resp.status_code == 200
     role_names = {row["name"] for row in roles_resp.json()}
-    assert {"factory_admin", "quality_engineer", "ai_ml_engineer", "operator"} <= role_names
+    assert {"plant_admin", "quality_engineer", "ml_engineer", "machine_operator"} <= role_names
 
     # Factory admin (via bootstrap roles) cannot assign platform_super_admin.
     esc_resp = s2_client.post(
@@ -117,7 +117,7 @@ def test_user_admin_status_revocation_and_tenant_governance(s2_client: TestClien
             "email": "other@local",
             "display_name": "Dup",
             "password": "LongSecurePassword!123",
-            "roles": ["operator"],
+            "roles": ["machine_operator"],
         },
         headers=headers,
     )
@@ -374,7 +374,7 @@ def test_dataset_model_lifecycle_approval_sod_and_workflows(s2_client: TestClien
                 "email": "bob@local",
                 "display_name": "Bob ML",
                 "password": "LongSecurePassword!123",
-                "roles": ["ai_ml_engineer"],
+                "roles": ["ml_engineer"],
             },
             headers=admin_headers,
         ).status_code

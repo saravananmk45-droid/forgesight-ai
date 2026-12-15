@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     File,
     Form,
     HTTPException,
@@ -33,9 +34,12 @@ from forgesight.models import (
     AIModel,
     Asset,
     AuditEvent,
+    GeminiAnalysis,
     Inspection,
+    MediaArtifact,
     ModelVersion,
     Prediction,
+    ProcessMeasurement,
     Review,
 )
 from forgesight.routers.deps import (
@@ -45,13 +49,21 @@ from forgesight.routers.deps import (
     SessionDep,
 )
 from forgesight.schemas import (
+    GeminiAnalysisRead,
     InspectionRead,
     InspectionSummaryRead,
+    MediaArtifactRead,
     PredictionRead,
     ReviewCreate,
     ReviewRead,
 )
 from forgesight.security import AuthPrincipal
+from forgesight.services.alert_engine import ZONE_WS_MANAGER, trigger_emergency_alert_sync
+from forgesight.services.gemini_service import analyze_multimodal_evidence
+from forgesight.services.video_processor import (
+    probe_and_extract_keyframes,
+    validate_video_container,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -137,6 +149,7 @@ def _inspection_query(
 async def create_inspection(
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     session: SessionDep,
     principal: InspectionsWriteDep,
     asset_external_id: Annotated[str, Form(min_length=1, max_length=100)],
@@ -313,17 +326,101 @@ async def create_inspection(
             evidence_json=json.dumps(result.evidence, separators=(",", ":")),
             latency_ms=result.latency_ms,
         )
-    session.add(inspection)
-    session.add(prediction)
-    session.add(
-        AuditEvent(
-            tenant_id=tenant_id,
-            actor=principal.actor,
-            action="inspection.created",
-            target_id=inspection_id,
-        )
-    )
     try:
+        session.add(inspection)
+        session.flush()
+        session.add(prediction)
+        session.add(
+            MediaArtifact(
+                tenant_id=tenant_id,
+                inspection_id=inspection_id,
+                artifact_type="raw_image",
+                storage_rel_path=relative_path.as_posix(),
+                mime_type=f"image/{image_format.lower()}",
+                byte_size=len(content),
+                sha256=digest,
+                width_px=width,
+                height_px=height,
+            )
+        )
+        recent_telemetry = [
+            {"parameter": m.parameter, "value": m.value_raw, "unit": m.unit}
+            for m in session.scalars(
+                select(ProcessMeasurement)
+                .where(
+                    ProcessMeasurement.tenant_id == tenant_id,
+                    ProcessMeasurement.asset_id == asset.id,
+                )
+                .order_by(ProcessMeasurement.observed_at.desc())
+                .limit(8)
+            ).all()
+        ]
+        gemini_res = analyze_multimodal_evidence(
+            settings,
+            asset_external_id=asset_external_id,
+            manufacturing_stage=asset.manufacturing_stage,
+            source_id=source_id,
+            stage1_score=prediction.score,
+            telemetry_summary=recent_telemetry,
+            image_paths=[absolute_path],
+            filename_hint=image.filename or "",
+        )
+        g_report = gemini_res["report"]
+        gemini_row = GeminiAnalysis(
+            tenant_id=tenant_id,
+            inspection_id=inspection_id,
+            gemini_model=str(gemini_res["gemini_model"]),
+            prompt_version=str(gemini_res["prompt_version"]),
+            schema_version=str(gemini_res["schema_version"]),
+            defect_category=g_report.defect_category,
+            severity=g_report.severity,
+            confidence_score=g_report.confidence_score,
+            visual_citations_json=json.dumps(
+                {
+                    "bounding_boxes": [b.model_dump() for b in g_report.bounding_boxes],
+                    "video_timestamps": [t.model_dump() for t in g_report.video_timestamps],
+                }
+            ),
+            advisory_hypotheses_json=json.dumps(
+                [h.model_dump() for h in g_report.root_cause_hypotheses]
+            ),
+            containment_actions_json=json.dumps(g_report.recommended_containment_action),
+            visual_evidence_summary=g_report.visual_evidence_summary,
+            raw_response_sha256=str(gemini_res["raw_response_sha256"]),
+            status=str(gemini_res["status"]),
+            latency_ms=float(gemini_res["latency_ms"]),
+        )
+        session.add(gemini_row)
+        session.add(
+            AuditEvent(
+                tenant_id=tenant_id,
+                actor=principal.actor,
+                action="inspection.created",
+                target_id=inspection_id,
+            )
+        )
+        session.flush()
+        if g_report.severity in {"WARNING", "CRITICAL_STOP"}:
+            _, ws_payload = trigger_emergency_alert_sync(
+                session,
+                settings,
+                tenant_id=tenant_id,
+                machine=asset,
+                inspection_id=inspection_id,
+                gemini_analysis_id=gemini_row.id,
+                severity=g_report.severity,
+                defect_category=g_report.defect_category,
+                summary=g_report.visual_evidence_summary,
+                actor=principal.actor,
+                snapshot_path=absolute_path,
+            )
+            if ws_payload is not None:
+                background_tasks.add_task(
+                    ZONE_WS_MANAGER.broadcast_zone,
+                    tenant_id,
+                    str(ws_payload["zone_id"]),
+                    ws_payload,
+                )
         session.commit()
     except IntegrityError as exc:
         session.rollback()
@@ -551,3 +648,264 @@ def add_review(
     session.commit()
     session.refresh(review)
     return review
+
+
+@router.post(
+    "/inspections/videos",
+    response_model=InspectionRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_video_inspection(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    session: SessionDep,
+    principal: InspectionsWriteDep,
+    asset_external_id: Annotated[str, Form(min_length=1, max_length=100)],
+    source_id: Annotated[str, Form(min_length=1, max_length=200)],
+    product_code: Annotated[str, Form(min_length=1, max_length=100)],
+    batch_id: Annotated[str, Form(min_length=1, max_length=100)],
+    video: Annotated[UploadFile, File()],
+) -> InspectionRead:
+    settings: Settings = request.app.state.settings
+    tenant_id = principal.tenant_id
+    asset = session.scalar(
+        select(Asset).where(
+            Asset.tenant_id == tenant_id, Asset.external_id == asset_external_id
+        )
+    )
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Registered asset not found")
+
+    raw = await video.read(settings.max_video_bytes + 1)
+    if not raw or len(raw) > settings.max_video_bytes:
+        raise HTTPException(
+            status_code=413, detail="Video is empty or exceeds the configured size limit"
+        )
+    try:
+        ext = validate_video_container(raw, video.filename or "", video.content_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+
+    inspection_id = str(uuid4())
+    video_sha = hashlib.sha256(raw).hexdigest()
+    storage_root = settings.storage_path.resolve()
+    rel_video = Path("tenants") / tenant_id / "inspections" / f"{inspection_id}{ext}"
+    abs_video = (storage_root / rel_video).resolve()
+    abs_video.parent.mkdir(parents=True, exist_ok=True)
+    abs_video.write_bytes(raw)
+
+    keyframe_dir = (storage_root / "tenants" / tenant_id / "inspections" / inspection_id).resolve()
+    meta, keyframes = probe_and_extract_keyframes(abs_video, output_dir=keyframe_dir)
+    primary_kf_path = keyframes[0][0]
+    primary_kf_rel = primary_kf_path.relative_to(storage_root).as_posix()
+
+    inspection = Inspection(
+        id=inspection_id,
+        tenant_id=tenant_id,
+        asset_id=asset.id,
+        source_track="manual_upload",
+        source_id=source_id,
+        product_code=product_code,
+        batch_id=batch_id,
+        image_key=primary_kf_rel,
+        image_sha256=video_sha,
+        image_width=meta.width_px,
+        image_height=meta.height_px,
+        owner_user_id=principal.user_id,
+        status="not_evaluated",
+    )
+    session.add(inspection)
+    session.flush()
+
+    session.add(
+        MediaArtifact(
+            tenant_id=tenant_id,
+            inspection_id=inspection_id,
+            artifact_type="raw_video",
+            storage_rel_path=rel_video.as_posix(),
+            mime_type=video.content_type or "video/mp4",
+            byte_size=len(raw),
+            sha256=video_sha,
+            width_px=meta.width_px,
+            height_px=meta.height_px,
+            duration_ms=meta.duration_ms,
+            fps=meta.fps,
+        )
+    )
+    for kf_path, ts_ms in keyframes:
+        kf_bytes = kf_path.read_bytes()
+        session.add(
+            MediaArtifact(
+                tenant_id=tenant_id,
+                inspection_id=inspection_id,
+                artifact_type="keyframe",
+                storage_rel_path=kf_path.relative_to(storage_root).as_posix(),
+                mime_type="image/png",
+                byte_size=len(kf_bytes),
+                sha256=hashlib.sha256(kf_bytes).hexdigest(),
+                width_px=320,
+                height_px=180,
+                frame_timestamp_ms=ts_ms,
+            )
+        )
+
+    gemini_res = analyze_multimodal_evidence(
+        settings,
+        asset_external_id=asset_external_id,
+        manufacturing_stage=asset.manufacturing_stage,
+        source_id=source_id,
+        stage1_score=None,
+        telemetry_summary=[],
+        image_paths=[p for p, _ in keyframes],
+        filename_hint=video.filename or "",
+    )
+    g_report = gemini_res["report"]
+    if g_report.severity in {"WARNING", "CRITICAL_STOP"}:
+        inspection.status = "anomaly_review"
+    else:
+        inspection.status = "normal_pattern_review"
+
+    gemini_row = GeminiAnalysis(
+        tenant_id=tenant_id,
+        inspection_id=inspection_id,
+        gemini_model=str(gemini_res["gemini_model"]),
+        prompt_version=str(gemini_res["prompt_version"]),
+        schema_version=str(gemini_res["schema_version"]),
+        defect_category=g_report.defect_category,
+        severity=g_report.severity,
+        confidence_score=g_report.confidence_score,
+        visual_citations_json=json.dumps(
+            {
+                "bounding_boxes": [b.model_dump() for b in g_report.bounding_boxes],
+                "video_timestamps": [t.model_dump() for t in g_report.video_timestamps],
+            }
+        ),
+        advisory_hypotheses_json=json.dumps(
+            [h.model_dump() for h in g_report.root_cause_hypotheses]
+        ),
+        containment_actions_json=json.dumps(g_report.recommended_containment_action),
+        visual_evidence_summary=g_report.visual_evidence_summary,
+        raw_response_sha256=str(gemini_res["raw_response_sha256"]),
+        status=str(gemini_res["status"]),
+        latency_ms=float(gemini_res["latency_ms"]),
+    )
+    session.add(gemini_row)
+    session.flush()
+    if g_report.severity in {"WARNING", "CRITICAL_STOP"}:
+        _, ws_payload = trigger_emergency_alert_sync(
+            session,
+            settings,
+            tenant_id=tenant_id,
+            machine=asset,
+            inspection_id=inspection_id,
+            gemini_analysis_id=gemini_row.id,
+            severity=g_report.severity,
+            defect_category=g_report.defect_category,
+            summary=g_report.visual_evidence_summary,
+            actor=principal.actor,
+            snapshot_path=primary_kf_path,
+        )
+        if ws_payload is not None:
+            background_tasks.add_task(
+                ZONE_WS_MANAGER.broadcast_zone,
+                tenant_id,
+                str(ws_payload["zone_id"]),
+                ws_payload,
+            )
+    session.add(
+        AuditEvent(
+            tenant_id=tenant_id,
+            actor=principal.actor,
+            action="inspection.video.created",
+            target_id=inspection_id,
+        )
+    )
+    session.commit()
+    stored = session.scalar(
+        select(Inspection)
+        .options(joinedload(Inspection.asset), joinedload(Inspection.prediction))
+        .where(Inspection.id == inspection_id)
+    )
+    assert stored is not None
+    return _inspection_response(stored)
+
+
+@router.get("/inspections/{inspection_id}/artifacts", response_model=list[MediaArtifactRead])
+def list_inspection_artifacts(
+    inspection_id: str, session: SessionDep, principal: InspectionsReadDep
+) -> list[MediaArtifact]:
+    insp = session.scalar(
+        select(Inspection).where(
+            Inspection.id == inspection_id, Inspection.tenant_id == principal.tenant_id
+        )
+    )
+    if insp is None:
+        raise HTTPException(status_code=404, detail="Inspection not found")
+    return list(
+        session.scalars(
+            select(MediaArtifact)
+            .where(MediaArtifact.inspection_id == inspection_id)
+            .order_by(MediaArtifact.created_at.asc())
+        ).all()
+    )
+
+
+@router.get("/inspections/{inspection_id}/artifacts/{artifact_id}")
+def get_inspection_artifact_file(
+    inspection_id: str,
+    artifact_id: str,
+    request: Request,
+    session: SessionDep,
+    principal: InspectionsReadDep,
+) -> FileResponse:
+    art = session.scalar(
+        select(MediaArtifact).where(
+            MediaArtifact.id == artifact_id,
+            MediaArtifact.inspection_id == inspection_id,
+            MediaArtifact.tenant_id == principal.tenant_id,
+        )
+    )
+    if art is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    storage_root = request.app.state.settings.storage_path.resolve()
+    path = (storage_root / Path(art.storage_rel_path)).resolve()
+    if storage_root not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Artifact bytes unavailable")
+    return FileResponse(
+        path, media_type=art.mime_type, headers={"Cache-Control": "private, no-store"}
+    )
+
+
+@router.get("/inspections/{inspection_id}/gemini-analysis", response_model=GeminiAnalysisRead)
+def get_gemini_analysis(
+    inspection_id: str, session: SessionDep, principal: InspectionsReadDep
+) -> GeminiAnalysisRead:
+    row = session.scalar(
+        select(GeminiAnalysis)
+        .where(
+            GeminiAnalysis.inspection_id == inspection_id,
+            GeminiAnalysis.tenant_id == principal.tenant_id,
+        )
+        .order_by(GeminiAnalysis.created_at.desc())
+        .limit(1)
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Gemini analysis not found for inspection")
+    return GeminiAnalysisRead(
+        id=row.id,
+        inspection_id=row.inspection_id,
+        gemini_model=row.gemini_model,
+        prompt_version=row.prompt_version,
+        schema_version=row.schema_version,
+        defect_category=row.defect_category,
+        severity=row.severity,
+        confidence_score=row.confidence_score,
+        visual_citations=json.loads(row.visual_citations_json),
+        advisory_hypotheses=json.loads(row.advisory_hypotheses_json),
+        containment_actions=json.loads(row.containment_actions_json),
+        visual_evidence_summary=row.visual_evidence_summary,
+        raw_response_sha256=row.raw_response_sha256,
+        status=row.status,
+        latency_ms=row.latency_ms,
+        created_at=row.created_at,
+    )

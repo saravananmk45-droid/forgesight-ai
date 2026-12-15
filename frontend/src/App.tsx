@@ -1,43 +1,60 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   AlertCircle,
   ArrowDownToLine,
   Bell,
   Boxes,
+  BrainCircuit,
   Check,
   ChevronDown,
   Factory,
   FileBarChart2,
   FileImage,
   Gauge,
+  GlobeLock,
   KeyRound,
+  Lock,
   LogOut,
   Plus,
+  Radio,
   Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Users,
+  Wrench,
   X,
 } from 'lucide-react'
 import { api, setUnauthorizedHandler } from './api'
+import { completeKeycloakCallback } from './auth/keycloakAuth'
 import { InspectionTable } from './components/Common'
 import { InspectionDetail } from './components/InspectionDetail'
-import { Login } from './components/Login'
 import { Overview } from './components/Overview'
 import { UploadPanel } from './components/UploadPanel'
+import { ZoneEmergencyOverlay } from './components/ZoneEmergencyOverlay'
+import { useZoneAlerts } from './hooks/useZoneAlerts'
 import { AdminView } from './pages/AdminView'
 import { AssetsView } from './pages/AssetsView'
+import { ComplianceAuditorPage } from './pages/ComplianceAuditorPage'
 import { GovernanceView } from './pages/GovernanceView'
 import { IntelligenceView } from './pages/IntelligenceView'
+import { MaintenanceReliabilityPage } from './pages/MaintenanceReliabilityPage'
+import { MlStudioPage } from './pages/MlStudioPage'
+import { OperatorHmiPage } from './pages/OperatorHmiPage'
 import { OtpConfigView } from './pages/OtpConfigView'
+import { PlantAdminPage } from './pages/PlantAdminPage'
+import { QualityWorkbenchPage } from './pages/QualityWorkbenchPage'
+import { RegisterPage } from './pages/RegisterPage'
 import { ReportsView } from './pages/ReportsView'
 import { SignInHelpView } from './pages/SignInHelpView'
+import { SignInPage } from './pages/SignInPage'
+import { SuperAdminControlPlanePage } from './pages/SuperAdminControlPlanePage'
 import { VerifyOtpPage } from './pages/VerifyOtpPage'
 import { WorkflowsView } from './pages/WorkflowsView'
 import type {
   Asset,
+  CanonicalRole,
   Inspection,
   InspectionSummary,
   ModelStatus,
@@ -46,10 +63,18 @@ import type {
   ProcessMeasurementAssociation,
   ReviewRecord,
   ServiceHealth,
+  ZoneWsAlertPayload,
 } from './types'
 import { hasAnyPermission } from './utils/format'
 
 type View =
+  | 'operator-hmi'
+  | 'quality-workbench'
+  | 'maintenance-reliability'
+  | 'plant-admin'
+  | 'ml-studio'
+  | 'compliance-ledger'
+  | 'super-admin'
   | 'overview'
   | 'inspections'
   | 'assets'
@@ -60,15 +85,91 @@ type View =
   | 'workspace-users'
   | 'admin'
   | 'otp-config'
+
 const INSPECTION_PAGE_SIZE = 25
+
+const ROLE_ALIASES: Record<string, CanonicalRole> = {
+  platform_super_admin: 'platform_super_admin',
+  'platform-admin': 'platform_super_admin',
+  super_admin: 'platform_super_admin',
+  plant_admin: 'plant_admin',
+  admin: 'plant_admin',
+  quality_engineer: 'quality_engineer',
+  reviewer: 'quality_engineer',
+  machine_operator: 'machine_operator',
+  operator: 'machine_operator',
+  maintenance_engineer: 'maintenance_engineer',
+  maintainer: 'maintenance_engineer',
+  ml_engineer: 'ml_engineer',
+  ai_ml_engineer: 'ml_engineer',
+  compliance_auditor: 'compliance_auditor',
+  auditor: 'compliance_auditor',
+}
+
+const DEMO_PROFILE_BY_ROLE: Record<
+  CanonicalRole,
+  { username: string; full_name: string; email: string; employee_id: string }
+> = {
+  machine_operator: {
+    username: 'op.weld',
+    full_name: 'Aarav Patel',
+    email: 'operator@forgesight.local',
+    employee_id: 'EMP-OP-101',
+  },
+  quality_engineer: {
+    username: 'qe.lead',
+    full_name: 'Priya Nair',
+    email: 'qe@forgesight.local',
+    employee_id: 'EMP-QE-201',
+  },
+  maintenance_engineer: {
+    username: 'maint.lead',
+    full_name: 'Karthik Rao',
+    email: 'maint@forgesight.local',
+    employee_id: 'EMP-MAINT-301',
+  },
+  plant_admin: {
+    username: 'plant.admin',
+    full_name: 'Meera Iyer',
+    email: 'plantadmin@forgesight.local',
+    employee_id: 'EMP-PA-401',
+  },
+  ml_engineer: {
+    username: 'ml.eng',
+    full_name: 'Vikram Sen',
+    email: 'ml@forgesight.local',
+    employee_id: 'EMP-ML-501',
+  },
+  compliance_auditor: {
+    username: 'auditor.ro',
+    full_name: 'Ananya Das',
+    email: 'auditor@forgesight.local',
+    employee_id: 'EMP-AUD-601',
+  },
+  platform_super_admin: {
+    username: 'super.admin',
+    full_name: 'ForgeSight Super Admin',
+    email: 'superadmin@forgesight.local',
+    employee_id: 'EMP-SA-001',
+  },
+}
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/'
 }
 
+function normalizeRoles(rawRoles: string[]): CanonicalRole[] {
+  const out: CanonicalRole[] = []
+  for (const r of rawRoles) {
+    const mapped = ROLE_ALIASES[r.toLowerCase()]
+    if (mapped && !out.includes(mapped)) out.push(mapped)
+  }
+  return out
+}
+
 function isAdminPath(pathname: string): boolean {
   const normalized = normalizePath(pathname)
-  return normalized === '/admin' || normalized.startsWith('/admin/')
+  return normalized === '/admin' || normalized.startsWith('/admin/') || normalized === '/super-admin/control-plane'
 }
 
 function isOtpPath(pathname: string): boolean {
@@ -81,8 +182,30 @@ function isHelpPath(pathname: string): boolean {
   return normalized === '/help/sign-in' || normalized === '/sign-in-help'
 }
 
+function isRegisterPath(pathname: string): boolean {
+  return normalizePath(pathname) === '/register'
+}
+
+function isCallbackPath(pathname: string): boolean {
+  return normalizePath(pathname) === '/auth/callback'
+}
+
 function routeForView(view: View): string {
   switch (view) {
+    case 'operator-hmi':
+      return '/operator/hmi'
+    case 'quality-workbench':
+      return '/quality/workbench'
+    case 'maintenance-reliability':
+      return '/maintenance/reliability'
+    case 'plant-admin':
+      return '/admin/plant'
+    case 'ml-studio':
+      return '/ml/studio'
+    case 'compliance-ledger':
+      return '/audit/ledger'
+    case 'super-admin':
+      return '/super-admin/control-plane'
     case 'admin':
       return '/admin'
     case 'otp-config':
@@ -108,6 +231,13 @@ function routeForView(view: View): string {
 
 function viewFromPath(pathname: string): View | null {
   const normalized = normalizePath(pathname)
+  if (normalized === '/operator/hmi') return 'operator-hmi'
+  if (normalized === '/quality/workbench') return 'quality-workbench'
+  if (normalized === '/maintenance/reliability') return 'maintenance-reliability'
+  if (normalized === '/admin/plant') return 'plant-admin'
+  if (normalized === '/ml/studio') return 'ml-studio'
+  if (normalized === '/audit/ledger') return 'compliance-ledger'
+  if (normalized === '/super-admin/control-plane') return 'super-admin'
   if (normalized === '/admin') return 'admin'
   if (normalized === '/admin/otp-config') return 'otp-config'
   if (normalized === '/overview') return 'overview'
@@ -122,18 +252,15 @@ function viewFromPath(pathname: string): View | null {
 }
 
 function defaultDashboardView(roles: string[], permissions: string[]): View {
-  if (roles.includes('platform_super_admin')) {
-    return 'admin'
-  }
-  if (roles.includes('auditor')) {
-    return 'reports'
-  }
-  if (roles.includes('ai_ml_engineer')) {
-    return 'governance'
-  }
-  if (roles.includes('operator')) {
-    return 'inspections'
-  }
+  const canonical = normalizeRoles(roles)
+  if (canonical.includes('platform_super_admin')) return 'super-admin'
+  if (canonical.includes('plant_admin')) return 'plant-admin'
+  if (canonical.includes('quality_engineer')) return 'quality-workbench'
+  if (canonical.includes('machine_operator')) return 'operator-hmi'
+  if (canonical.includes('maintenance_engineer')) return 'maintenance-reliability'
+  if (canonical.includes('ml_engineer')) return 'ml-studio'
+  if (canonical.includes('compliance_auditor')) return 'compliance-ledger'
+
   if (permissions.includes('inspections:read') || permissions.includes('assets:read')) {
     return 'overview'
   }
@@ -152,6 +279,13 @@ export default function App() {
   const [routePath, setRoutePath] = useState<string>(() => window.location.pathname)
   const [pendingChallenge, setPendingChallenge] = useState<OtpChallengeStartResponse | null>(null)
   const [authError, setAuthError] = useState('')
+  const [oidcConfig, setOidcConfig] = useState<{
+    auth_mode: string
+    oidc_enabled: boolean
+    issuer_url: string | null
+    client_id: string | null
+  } | null>(null)
+
   const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname) ?? 'overview')
   const [assets, setAssets] = useState<Asset[]>([])
   const [assetsAvailable, setAssetsAvailable] = useState<boolean | null>(null)
@@ -161,6 +295,8 @@ export default function App() {
   const [health, setHealth] = useState<ServiceHealth | null>(null)
   const [actor, setActor] = useState('')
   const [tenantId, setTenantId] = useState('')
+  const [plantId, setPlantId] = useState('PLANT-01')
+  const [zoneIds, setZoneIds] = useState<string[]>([])
   const [roles, setRoles] = useState<string[]>([])
   const [permissions, setPermissions] = useState<string[]>([])
   const [selected, setSelected] = useState<Inspection | null>(null)
@@ -181,79 +317,98 @@ export default function App() {
   const [listLoading, setListLoading] = useState(false)
   const [listError, setListError] = useState('')
   const [listRevision, setListRevision] = useState(0)
+  const [localOverlay, setLocalOverlay] = useState<ZoneWsAlertPayload | null>(null)
   const outageObserved = useRef(false)
   const processContextRequest = useRef(0)
 
-  const refresh = useCallback(async (activePermissions: string[] = permissions) => {
-    const checkAssets = activePermissions.length === 0 || activePermissions.includes('assets:read')
-    const checkInspections = activePermissions.length === 0 || activePermissions.includes('inspections:read')
-    const checkModels = activePermissions.length === 0 || activePermissions.includes('models:read')
+  const activeZoneId = useMemo(() => {
+    if (zoneIds.length > 0) return zoneIds[0]
+    const zoneAsset = assets.find(a => a.asset_type === 'zone')
+    return zoneAsset?.external_id || 'ZONE-STAMP-01'
+  }, [assets, zoneIds])
 
-    const errors: string[] = []
-    const [assetResult, inspectionResult, modelResult, summaryResult, healthResult] = await Promise.allSettled([
-      checkAssets ? api.assets() : Promise.resolve<Asset[]>([]),
-      checkInspections
-        ? api.inspections({ limit: 5 })
-        : Promise.resolve<{ rows: Inspection[]; total: number }>({ rows: [], total: 0 }),
-      checkModels ? api.model() : Promise.resolve<ModelStatus | null>(null),
-      checkInspections ? api.inspectionSummary() : Promise.resolve<InspectionSummary | null>(null),
-      api.health(),
-    ] as const)
+  const {
+    wsConnected,
+    activeAlert: wsActiveAlert,
+    ttsSpoken,
+    dismissLocalAlert,
+  } = useZoneAlerts(activeZoneId, authenticated)
 
-    if (!checkAssets) {
-      setAssets([])
-      setAssetsAvailable(null)
-    } else if (assetResult.status === 'fulfilled') {
-      setAssets(assetResult.value)
-      setAssetsAvailable(true)
-    } else {
-      setAssets([])
-      setAssetsAvailable(false)
-      errors.push('workstations')
-    }
+  const displayedOverlay = localOverlay || wsActiveAlert
 
-    if (!checkInspections) {
-      setInspections([])
-      setListTotal(0)
-      setListError('')
-      setSelected(null)
-    } else if (inspectionResult.status === 'fulfilled') {
-      setInspections(inspectionResult.value.rows)
-      setListTotal(inspectionResult.value.total)
-      setListError('')
-      setSelected(current =>
-        current ? inspectionResult.value.rows.find(row => row.id === current.id) ?? null : null,
-      )
-    } else {
-      setInspections([])
-      setListTotal(0)
-      setSelected(null)
-      errors.push('recent inspections')
-    }
+  const refresh = useCallback(
+    async (activePermissions: string[] = permissions) => {
+      const checkAssets = activePermissions.length === 0 || activePermissions.includes('assets:read')
+      const checkInspections = activePermissions.length === 0 || activePermissions.includes('inspections:read')
+      const checkModels = activePermissions.length === 0 || activePermissions.includes('models:read')
 
-    if (!checkModels) setModel(null)
-    else if (modelResult.status === 'fulfilled') setModel(modelResult.value)
-    else {
-      setModel(null)
-      errors.push('model status')
-    }
+      const errors: string[] = []
+      const [assetResult, inspectionResult, modelResult, summaryResult, healthResult] = await Promise.allSettled([
+        checkAssets ? api.assets() : Promise.resolve<Asset[]>([]),
+        checkInspections
+          ? api.inspections({ limit: 8 })
+          : Promise.resolve<{ rows: Inspection[]; total: number }>({ rows: [], total: 0 }),
+        checkModels ? api.model() : Promise.resolve<ModelStatus | null>(null),
+        checkInspections ? api.inspectionSummary() : Promise.resolve<InspectionSummary | null>(null),
+        api.health(),
+      ] as const)
 
-    if (!checkInspections) setSummary(null)
-    else if (summaryResult.status === 'fulfilled') setSummary(summaryResult.value)
-    else {
-      setSummary(null)
-      errors.push('inspection summary')
-    }
+      if (!checkAssets) {
+        setAssets([])
+        setAssetsAvailable(null)
+      } else if (assetResult.status === 'fulfilled') {
+        setAssets(assetResult.value)
+        setAssetsAvailable(true)
+      } else {
+        setAssets([])
+        setAssetsAvailable(false)
+        errors.push('workstations')
+      }
 
-    if (healthResult.status === 'fulfilled') setHealth(healthResult.value)
-    else {
-      setHealth(null)
-      errors.push('API/database health')
-    }
-    if (errors.length) {
-      throw new Error(`Could not load current ${errors.join(', ')}. Retry when the service is available.`)
-    }
-  }, [permissions])
+      if (!checkInspections) {
+        setInspections([])
+        setListTotal(0)
+        setListError('')
+        setSelected(null)
+      } else if (inspectionResult.status === 'fulfilled') {
+        setInspections(inspectionResult.value.rows)
+        setListTotal(inspectionResult.value.total)
+        setListError('')
+        setSelected(current =>
+          current ? inspectionResult.value.rows.find(row => row.id === current.id) ?? null : null,
+        )
+      } else {
+        setInspections([])
+        setListTotal(0)
+        setSelected(null)
+        errors.push('recent inspections')
+      }
+
+      if (!checkModels) setModel(null)
+      else if (modelResult.status === 'fulfilled') setModel(modelResult.value)
+      else {
+        setModel(null)
+        errors.push('model status')
+      }
+
+      if (!checkInspections) setSummary(null)
+      else if (summaryResult.status === 'fulfilled') setSummary(summaryResult.value)
+      else {
+        setSummary(null)
+        errors.push('inspection summary')
+      }
+
+      if (healthResult.status === 'fulfilled') setHealth(healthResult.value)
+      else {
+        setHealth(null)
+        errors.push('API/database health')
+      }
+      if (errors.length) {
+        throw new Error(`Could not load current ${errors.join(', ')}. Retry when the service is available.`)
+      }
+    },
+    [permissions],
+  )
 
   const closeSelectedInspection = useCallback(() => setSelected(null), [])
 
@@ -295,7 +450,7 @@ export default function App() {
       setRoles([])
       setPermissions([])
       setAuthError('Your session expired or was revoked. Please sign in again.')
-      navigateTo('/admin', undefined, true)
+      navigateTo('/login', undefined, true)
     })
     return () => setUnauthorizedHandler(null)
   }, [navigateTo])
@@ -303,22 +458,40 @@ export default function App() {
   useEffect(() => {
     let active = true
     async function bootstrapAuth() {
+      api.health().then(h => active && setHealth(h)).catch(() => active && setHealth(null))
+      const oidc = await api.oidcConfig().catch(() => null)
+      if (active) setOidcConfig(oidc)
+
       try {
+        if (isCallbackPath(window.location.pathname)) {
+          const authCode = new URLSearchParams(window.location.search).get('code')
+          if (!authCode) {
+            throw new Error('Missing Keycloak authorization code in callback URL')
+          }
+          const accessToken = await completeKeycloakCallback(
+            authCode,
+            oidc?.issuer_url ?? undefined,
+            oidc?.client_id ?? undefined,
+          )
+          await api.oidcExchangeSession(accessToken)
+        }
+
         const session = await api.session()
         if (active) {
           const sessionRoles = session.roles ?? []
           const sessionPerms = session.permissions ?? []
           setActor(session.actor)
           setTenantId(session.tenant_id)
+          setPlantId(session.plant_id || 'PLANT-01')
+          setZoneIds(session.zone_ids || [])
           setRoles(sessionRoles)
           setPermissions(sessionPerms)
           const landing = defaultDashboardView(sessionRoles, sessionPerms)
           const currentPathView = viewFromPath(window.location.pathname)
-          if (currentPathView === 'admin' || currentPathView === 'otp-config') {
-            if (sessionRoles.includes('platform_super_admin')) {
+          if (currentPathView === 'admin' || currentPathView === 'otp-config' || currentPathView === 'super-admin') {
+            if (normalizeRoles(sessionRoles).includes('platform_super_admin')) {
               setView(currentPathView)
             } else {
-              // Preserve the /admin path when manually visited so Access Denied renders cleanly
               setView(landing)
             }
           } else if (currentPathView) {
@@ -328,13 +501,21 @@ export default function App() {
           }
           setAuthenticated(true)
         }
-      } catch {
+      } catch (cause) {
         if (active) {
           setAuthenticated(false)
           setRoles([])
           setPermissions([])
-          if (!isHelpPath(window.location.pathname) && !isAdminPath(window.location.pathname)) {
-            navigateTo('/admin', undefined, true)
+          if (isCallbackPath(window.location.pathname)) {
+            setAuthError(cause instanceof Error ? cause.message : 'Keycloak SSO sign-in failed')
+            navigateTo('/login', undefined, true)
+          } else if (
+            !isHelpPath(window.location.pathname) &&
+            !isRegisterPath(window.location.pathname) &&
+            !isOtpPath(window.location.pathname) &&
+            normalizePath(window.location.pathname) !== '/login'
+          ) {
+            navigateTo('/login', undefined, true)
           }
         }
       } finally {
@@ -407,7 +588,7 @@ export default function App() {
   }, [authenticated, refresh])
 
   useEffect(() => {
-    if (!authenticated || view !== 'inspections') return
+    if (!authenticated || (view !== 'inspections' && view !== 'quality-workbench')) return
     let current = true
     setListLoading(true)
     setListError('')
@@ -487,7 +668,9 @@ export default function App() {
   }, [selected?.asset_external_id, selected?.id])
 
   async function refreshSelectedProcessContext() {
-    if (!selected) return
+    if (!selected || !selected.asset_external_id) return
+    const assetExternalId = selected.asset_external_id
+    const inspectionId = selected.id
     const requestId = ++processContextRequest.current
     setMeasurementsLoading(true)
     setMeasurementsError('')
@@ -495,9 +678,9 @@ export default function App() {
     setProcessAssociations([])
     try {
       const [rows, associations, reviews] = await Promise.all([
-        api.measurements(selected.asset_external_id),
-        api.measurementAssociations(selected.id),
-        api.reviews(selected.id).catch(() => []),
+        api.measurements(assetExternalId),
+        api.measurementAssociations(inspectionId),
+        api.reviews(inspectionId).catch(() => []),
       ])
       if (requestId === processContextRequest.current) {
         setProcessMeasurements(rows)
@@ -521,6 +704,8 @@ export default function App() {
     const sessionPerms = session.permissions ?? []
     setActor(session.actor)
     setTenantId(session.tenant_id)
+    setPlantId(session.plant_id || 'PLANT-01')
+    setZoneIds(session.zone_ids || [])
     setRoles(sessionRoles)
     setPermissions(sessionPerms)
     setPendingChallenge(null)
@@ -529,6 +714,39 @@ export default function App() {
     setAuthenticated(true)
     setError('')
     setNotice('')
+  }
+
+  async function handleLocalCredentialLogin(username: string, password: string) {
+    setAuthError('')
+    await api.localLogin(username, password)
+    await applySession()
+  }
+
+  async function handleQuickRoleLogin(role: CanonicalRole) {
+    setAuthError('')
+    const profile = DEMO_PROFILE_BY_ROLE[role]
+    const demoPass = 'ForgeSight!2026'
+    try {
+      await api.localLogin(profile.username, demoPass)
+    } catch {
+      if (role === 'platform_super_admin') {
+        throw new Error(
+          'Super Admin local demo login requires Keycloak SSO (super.admin / ForgeSight!2026) or bootstrapped credentials.',
+        )
+      }
+      await api.registerAccount({
+        full_name: profile.full_name,
+        email: profile.email,
+        employee_id: profile.employee_id,
+        password: demoPass,
+        requested_role: role,
+        plant_id: 'PLANT-01',
+        zone_ids: ['ZONE-STAMP-01', 'ZONE-WELD-02'],
+        shift: 'day_a',
+      })
+      await api.localLogin(profile.username, demoPass)
+    }
+    await applySession()
   }
 
   async function handleStartOtp(email: string, password: string) {
@@ -556,6 +774,7 @@ export default function App() {
     setAuthenticated(false)
     setPendingChallenge(null)
     setSelected(null)
+    setLocalOverlay(null)
     setAssets([])
     setInspections([])
     setSummary(null)
@@ -564,7 +783,15 @@ export default function App() {
     setPermissions([])
     setError('')
     setNotice('')
-    navigateTo('/admin', undefined, true)
+    navigateTo('/login', undefined, true)
+  }
+
+  async function handleAcknowledgeOverlayAlert(alertId: string) {
+    await api.acknowledgeAlert(alertId, true, `Operator ${actor} confirmed physical stop at HMI.`)
+    setLocalOverlay(null)
+    dismissLocalAlert()
+    setNotice('Emergency stop acknowledged and recorded in SHA-256 audit ledger.')
+    await refresh()
   }
 
   async function handleAsset(payload: {
@@ -706,6 +933,7 @@ export default function App() {
     }
   }
 
+  const canonicalRoles = useMemo(() => normalizeRoles(roles), [roles])
   const actorLabel = actor.replaceAll('_', ' ').replaceAll('-', ' ')
   const actorInitials = actorLabel
     .split(' ')
@@ -716,7 +944,14 @@ export default function App() {
   const lastVisible = Math.min(pageOffset + INSPECTION_PAGE_SIZE, listTotal)
 
   const isAdminRoute = isAdminPath(routePath)
-  const isSuperAdmin = roles.includes('platform_super_admin')
+  const isSuperAdmin = canonicalRoles.includes('platform_super_admin')
+  const isPlantAdmin = canonicalRoles.includes('plant_admin')
+  const isQualityEng = canonicalRoles.includes('quality_engineer')
+  const isOperator = canonicalRoles.includes('machine_operator')
+  const isMaintEng = canonicalRoles.includes('maintenance_engineer')
+  const isMlEng = canonicalRoles.includes('ml_engineer')
+  const isAuditor = canonicalRoles.includes('compliance_auditor')
+
   const canOverview = permissions.length === 0 || hasAnyPermission(permissions, ['inspections:read', 'assets:read'])
   const canInspections = permissions.length === 0 || hasAnyPermission(permissions, ['inspections:read', 'inspections:write'])
   const canWriteInspections = permissions.length === 0 || permissions.includes('inspections:write')
@@ -728,6 +963,13 @@ export default function App() {
   const canWorkspaceUsers = !isSuperAdmin && permissions.includes('users:manage')
 
   const viewTitle: Record<View, string> = {
+    'operator-hmi': 'Operator Zone HMI',
+    'quality-workbench': 'Quality Workbench',
+    'maintenance-reliability': 'Maintenance & Reliability',
+    'plant-admin': 'Plant Administration',
+    'ml-studio': 'ML Studio',
+    'compliance-ledger': 'Compliance & Audit Ledger',
+    'super-admin': 'Platform Control Plane',
     overview: 'Overview',
     inspections: 'Inspections',
     assets: 'Workstations',
@@ -741,6 +983,13 @@ export default function App() {
   }
 
   const routeViewMap: Record<View, boolean> = {
+    'operator-hmi': isOperator || isPlantAdmin || isQualityEng || canWriteInspections,
+    'quality-workbench': isQualityEng || isPlantAdmin || permissions.includes('reviews:write'),
+    'maintenance-reliability': isMaintEng || isPlantAdmin || permissions.includes('simulations:run'),
+    'plant-admin': isPlantAdmin || permissions.includes('streams:write'),
+    'ml-studio': isMlEng || permissions.includes('models:write'),
+    'compliance-ledger': isAuditor || permissions.includes('audit:read'),
+    'super-admin': isSuperAdmin,
     overview: canOverview,
     inspections: canInspections,
     assets: canAssets,
@@ -752,19 +1001,25 @@ export default function App() {
     admin: isSuperAdmin,
     'otp-config': isSuperAdmin,
   }
-  const hasRoutePermission = !isAdminRoute ? routeViewMap[view] : isSuperAdmin
+  const hasRoutePermission = !isAdminRoute || isPlantAdmin
+    ? routeViewMap[view]
+    : isSuperAdmin || (view === 'plant-admin' && isPlantAdmin)
 
   if (checkingSession) {
     return (
       <div className="screen-loading">
         <span className="spinner" />
-        Checking secure session…
+        Checking ForgeSight AI session…
       </div>
     )
   }
+
   if (!authenticated) {
+    if (isRegisterPath(routePath)) {
+      return <RegisterPage onBackToSignIn={() => navigateTo('/login')} />
+    }
     if (isHelpPath(routePath)) {
-      return <SignInHelpView onBackToSignIn={() => navigateTo('/admin')} />
+      return <SignInHelpView onBackToSignIn={() => navigateTo('/login')} />
     }
     if (isOtpPath(routePath) && pendingChallenge) {
       return (
@@ -774,23 +1029,39 @@ export default function App() {
           onResendOtp={handleResendOtp}
           onBackToSignIn={() => {
             setPendingChallenge(null)
-            navigateTo('/admin')
+            navigateTo('/login')
           }}
           onOpenHelp={() => navigateTo('/help/sign-in')}
         />
       )
     }
     return (
-      <Login
-        onStartOtp={handleStartOtp}
-        onOpenHelp={() => navigateTo('/help/sign-in')}
+      <SignInPage
+        health={health}
+        oidcConfig={oidcConfig}
         initialError={authError}
+        onLocalCredentialLogin={handleLocalCredentialLogin}
+        onStartOtp={handleStartOtp}
+        onQuickRoleLogin={handleQuickRoleLogin}
+        onOpenRegister={() => navigateTo('/register')}
       />
     )
   }
 
   return (
     <div className="app-shell">
+      {displayedOverlay && (
+        <ZoneEmergencyOverlay
+          alert={displayedOverlay}
+          ttsSpoken={ttsSpoken}
+          onAcknowledge={handleAcknowledgeOverlayAlert}
+          onDismissTest={() => {
+            setLocalOverlay(null)
+            dismissLocalAlert()
+          }}
+        />
+      )}
+
       <aside className="sidebar">
         <div className="brand-lockup">
           <span className="brand-mark">
@@ -805,13 +1076,22 @@ export default function App() {
             <Factory size={16} />
           </div>
           <div>
-            <strong>Quality workspace</strong>
-            <span>{tenantId ? `Tenant ${tenantId}` : 'Tenant unavailable'}</span>
+            <strong>{plantId || 'PLANT-01'}</strong>
+            <span>{tenantId ? `Tenant ${tenantId}` : 'Local Workspace'}</span>
           </div>
           <ChevronDown size={15} />
         </div>
-        <span className="nav-label">{isSuperAdmin ? 'PLATFORM ADMIN' : 'WORKSPACE'}</span>
+        <span className="nav-label">{canonicalRoles[0]?.replaceAll('_', ' ').toUpperCase() || 'WORKSPACE'}</span>
         <nav className="side-nav" aria-label="Main navigation">
+          {routeViewMap['super-admin'] && (
+            <button
+              className={view === 'super-admin' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/super-admin/control-plane', 'super-admin')}
+            >
+              <GlobeLock size={18} />
+              Control Plane
+            </button>
+          )}
           {isSuperAdmin && (
             <button
               className={view === 'admin' ? 'nav-item active' : 'nav-item'}
@@ -828,6 +1108,60 @@ export default function App() {
             >
               <KeyRound size={18} />
               OTP Configuration
+            </button>
+          )}
+          {routeViewMap['operator-hmi'] && !isSuperAdmin && (
+            <button
+              className={view === 'operator-hmi' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/operator/hmi', 'operator-hmi')}
+            >
+              <Radio size={18} />
+              Operator HMI
+            </button>
+          )}
+          {routeViewMap['quality-workbench'] && !isSuperAdmin && (
+            <button
+              className={view === 'quality-workbench' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/quality/workbench', 'quality-workbench')}
+            >
+              <ShieldCheck size={18} />
+              Quality Workbench
+            </button>
+          )}
+          {routeViewMap['maintenance-reliability'] && !isSuperAdmin && (
+            <button
+              className={view === 'maintenance-reliability' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/maintenance/reliability', 'maintenance-reliability')}
+            >
+              <Wrench size={18} />
+              Maintenance &amp; Sim
+            </button>
+          )}
+          {routeViewMap['plant-admin'] && !isSuperAdmin && (
+            <button
+              className={view === 'plant-admin' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/admin/plant', 'plant-admin')}
+            >
+              <Factory size={18} />
+              Plant Config
+            </button>
+          )}
+          {routeViewMap['ml-studio'] && !isSuperAdmin && (
+            <button
+              className={view === 'ml-studio' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/ml/studio', 'ml-studio')}
+            >
+              <BrainCircuit size={18} />
+              ML Studio
+            </button>
+          )}
+          {routeViewMap['compliance-ledger'] && (
+            <button
+              className={view === 'compliance-ledger' ? 'nav-item active' : 'nav-item'}
+              onClick={() => navigateTo('/audit/ledger', 'compliance-ledger')}
+            >
+              <Lock size={18} />
+              Audit Ledger
             </button>
           )}
           {!isSuperAdmin && canOverview && (
@@ -892,7 +1226,7 @@ export default function App() {
               onClick={() => navigateTo('/reports', 'reports')}
             >
               <FileBarChart2 size={18} />
-              Reports & Audit
+              Reports &amp; Audit
             </button>
           )}
           {canWorkspaceUsers && (
@@ -912,14 +1246,14 @@ export default function App() {
           </span>
           <div>
             <strong>Human in control</strong>
-            <p>AI findings are advisory. Use your approved inspection plan.</p>
+            <p>AI findings are advisory. Physical machine stops remain under operator &amp; safety interlock control.</p>
           </div>
         </div>
         <div className="profile-row">
           <div className="profile-avatar">{actorInitials || '—'}</div>
           <div className="profile-copy">
-            <strong>{actorLabel || 'Authenticated operator'}</strong>
-            <span>Signed-in session</span>
+            <strong>{actorLabel || 'Authenticated user'}</strong>
+            <span>{canonicalRoles[0] || 'signed-in'}</span>
           </div>
           <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={handleLogout}>
             <LogOut size={17} />
@@ -930,11 +1264,15 @@ export default function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">
-            <span>Quality workspace</span>
+            <span>{plantId || 'ForgeSight AI'}</span>
             <span className="crumb-sep">/</span>
             <strong>{viewTitle[view]}</strong>
           </div>
           <div className="topbar-right">
+            <span className={wsConnected ? 'connection-pill' : 'connection-pill disconnected'}>
+              <span className="status-dot" />
+              {wsConnected ? `Zone PA Live (${activeZoneId})` : `Zone WS Offline`}
+            </span>
             <span className={health?.status === 'ok' ? 'connection-pill' : 'connection-pill disconnected'}>
               <span className="status-dot" />
               {health?.status === 'ok' ? 'API reachable' : 'API unavailable'}
@@ -993,142 +1331,179 @@ export default function App() {
             </section>
           ) : (
             <>
+              {view === 'operator-hmi' && (
+                <OperatorHmiPage
+                  assets={assets}
+                  wsConnected={wsConnected}
+                  activeZoneId={activeZoneId}
+                  onTriggerLocalOverlay={payload => setLocalOverlay(payload)}
+                  onRefreshWorkspace={refresh}
+                />
+              )}
+              {view === 'quality-workbench' && (
+                <QualityWorkbenchPage
+                  inspections={inspections}
+                  onSelectInspection={row => setSelected(row)}
+                  onRefreshWorkspace={refresh}
+                />
+              )}
+              {view === 'maintenance-reliability' && (
+                <MaintenanceReliabilityPage assets={assets} />
+              )}
+              {view === 'plant-admin' && (
+                <PlantAdminPage assets={assets} onRefreshWorkspace={refresh} />
+              )}
+              {view === 'ml-studio' && (
+                <MlStudioPage actor={actor} onNotice={setNotice} onError={setError} />
+              )}
+              {view === 'compliance-ledger' && (
+                <ComplianceAuditorPage onError={setError} />
+              )}
+              {view === 'super-admin' && (
+                <SuperAdminControlPlanePage onNotice={setNotice} onError={setError} />
+              )}
               {view === 'overview' && (
-            <Overview
-              inspections={inspections}
-              assets={assets}
-              assetsAvailable={assetsAvailable}
-              model={model}
-              summary={summary}
-              health={health}
-              onNew={() => navigateTo('/inspections', 'inspections')}
-              onSelect={row => {
-                setSelected(row)
-                navigateTo('/inspections', 'inspections')
-              }}
-            />
-          )}
-          {view === 'inspections' && (
-            <section>
-              <div className="page-heading">
-                <div>
-                  <span className="eyebrow">QUALITY OPERATIONS</span>
-                  <h1>Inspection evidence</h1>
-                  <p>Review incoming observations and their model evidence.</p>
-                </div>
-                {canWriteInspections && (
-                  <button
-                    className="button primary"
-                    onClick={() => document.getElementById('inspection-upload')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                  >
-                    <Plus size={17} />
-                    New inspection
-                  </button>
-                )}
-              </div>
-              {canWriteInspections && <UploadPanel assets={assets} busy={busy} onSubmit={handleInspection} />}
-              <div className="section-heading table-heading">
-                <div>
-                  <h2>Inspection records</h2>
-                  <span className="subtle">{listLoading ? 'Loading records…' : `${listTotal} matching records`}</span>
-                </div>
-                <label className="search-box">
-                  <Search size={16} />
-                  <input
-                    value={search}
-                    onChange={event => {
-                      setSearch(event.target.value)
-                      setPageOffset(0)
-                    }}
-                    placeholder="Search observations"
-                    aria-label="Search inspections"
+                <Overview
+                  inspections={inspections}
+                  assets={assets}
+                  assetsAvailable={assetsAvailable}
+                  model={model}
+                  summary={summary}
+                  health={health}
+                  onNew={() => navigateTo('/inspections', 'inspections')}
+                  onSelect={row => {
+                    setSelected(row)
+                    navigateTo('/inspections', 'inspections')
+                  }}
+                />
+              )}
+              {view === 'inspections' && (
+                <section>
+                  <div className="page-heading">
+                    <div>
+                      <span className="eyebrow">QUALITY OPERATIONS</span>
+                      <h1>Inspection evidence</h1>
+                      <p>Review incoming observations and their model evidence.</p>
+                    </div>
+                    {canWriteInspections && (
+                      <button
+                        className="button primary"
+                        onClick={() =>
+                          document
+                            .getElementById('inspection-upload')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                        }
+                      >
+                        <Plus size={17} />
+                        New inspection
+                      </button>
+                    )}
+                  </div>
+                  {canWriteInspections && <UploadPanel assets={assets} busy={busy} onSubmit={handleInspection} />}
+                  <div className="section-heading table-heading">
+                    <div>
+                      <h2>Inspection records</h2>
+                      <span className="subtle">{listLoading ? 'Loading records…' : `${listTotal} matching records`}</span>
+                    </div>
+                    <label className="search-box">
+                      <Search size={16} />
+                      <input
+                        value={search}
+                        onChange={event => {
+                          setSearch(event.target.value)
+                          setPageOffset(0)
+                        }}
+                        placeholder="Search observations"
+                        aria-label="Search inspections"
+                      />
+                    </label>
+                  </div>
+                  <div className="inspection-controls">
+                    <label>
+                      Result status
+                      <select
+                        aria-label="Filter by result status"
+                        value={statusFilter}
+                        onChange={event => {
+                          setStatusFilter(event.target.value)
+                          setPageOffset(0)
+                        }}
+                      >
+                        <option value="">All statuses</option>
+                        <option value="not_evaluated">Not evaluated</option>
+                        <option value="normal_pattern_review">Normal pattern review</option>
+                        <option value="anomaly_review">Anomaly review</option>
+                        <option value="inference_error">Inference error</option>
+                      </select>
+                    </label>
+                    <label>
+                      Sort by
+                      <select
+                        aria-label="Sort inspections"
+                        value={sortBy}
+                        onChange={event => setSortBy(event.target.value as typeof sortBy)}
+                      >
+                        <option value="created_at">Received time</option>
+                        <option value="status">Result status</option>
+                        <option value="source_id">Observation ID</option>
+                      </select>
+                    </label>
+                    <label>
+                      Order
+                      <select
+                        aria-label="Sort order"
+                        value={sortOrder}
+                        onChange={event => setSortOrder(event.target.value as typeof sortOrder)}
+                      >
+                        <option value="desc">Newest / Z-A</option>
+                        <option value="asc">Oldest / A-Z</option>
+                      </select>
+                    </label>
+                  </div>
+                  {listError && (
+                    <div className="toast error-toast list-error" role="alert">
+                      <AlertCircle size={17} />
+                      <span>{listError}</span>
+                      <button
+                        type="button"
+                        className="button outline"
+                        onClick={() => setListRevision(value => value + 1)}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                  <InspectionTable
+                    rows={inspections}
+                    selectedId={selected?.id}
+                    onSelect={setSelected}
+                    error={listError || undefined}
                   />
-                </label>
-              </div>
-              <div className="inspection-controls">
-                <label>
-                  Result status
-                  <select
-                    aria-label="Filter by result status"
-                    value={statusFilter}
-                    onChange={event => {
-                      setStatusFilter(event.target.value)
-                      setPageOffset(0)
-                    }}
-                  >
-                    <option value="">All statuses</option>
-                    <option value="not_evaluated">Not evaluated</option>
-                    <option value="normal_pattern_review">Normal pattern review</option>
-                    <option value="anomaly_review">Anomaly review</option>
-                    <option value="inference_error">Inference error</option>
-                  </select>
-                </label>
-                <label>
-                  Sort by
-                  <select
-                    aria-label="Sort inspections"
-                    value={sortBy}
-                    onChange={event => setSortBy(event.target.value as typeof sortBy)}
-                  >
-                    <option value="created_at">Received time</option>
-                    <option value="status">Result status</option>
-                    <option value="source_id">Observation ID</option>
-                  </select>
-                </label>
-                <label>
-                  Order
-                  <select
-                    aria-label="Sort order"
-                    value={sortOrder}
-                    onChange={event => setSortOrder(event.target.value as typeof sortOrder)}
-                  >
-                    <option value="desc">Descending</option>
-                    <option value="asc">Ascending</option>
-                  </select>
-                </label>
-              </div>
-              {listLoading && inspections.length === 0 ? (
-                <div className="screen-loading">
-                  <span className="spinner" />
-                  Loading inspections…
-                </div>
-              ) : (
-                <InspectionTable rows={inspections} selectedId={selected?.id} onSelect={setSelected} error={listError} />
+                  <div className="pagination-controls">
+                    <span>
+                      {listTotal
+                        ? `Showing ${pageOffset + 1}–${lastVisible} of ${listTotal}`
+                        : 'Showing 0 records'}
+                    </span>
+                    <div>
+                      <button
+                        className="button outline"
+                        disabled={pageOffset === 0 || listLoading}
+                        onClick={() => setPageOffset(Math.max(0, pageOffset - INSPECTION_PAGE_SIZE))}
+                      >
+                        Previous
+                      </button>
+                      <button
+                        className="button outline"
+                        disabled={lastVisible >= listTotal || listLoading}
+                        onClick={() => setPageOffset(pageOffset + INSPECTION_PAGE_SIZE)}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                </section>
               )}
-              {listError && (
-                <div className="inline-error list-error" role="alert">
-                  <AlertCircle size={15} />
-                  <span>{listError}</span>
-                  <button className="button outline" onClick={() => setListRevision(value => value + 1)}>
-                    Retry
-                  </button>
-                </div>
-              )}
-              <div className="pagination-controls">
-                <span>
-                  {listError
-                    ? 'Inspection records unavailable'
-                    : listTotal
-                      ? `Showing ${pageOffset + 1}–${lastVisible} of ${listTotal}`
-                      : 'No inspection records'}
-                </span>
-                <div>
-                  <button
-                    className="button outline"
-                    disabled={pageOffset === 0 || listLoading}
-                    onClick={() => setPageOffset(Math.max(0, pageOffset - INSPECTION_PAGE_SIZE))}
-                  >
-                    Previous
-                  </button>
-                  <button
-                    className="button outline"
-                    disabled={lastVisible >= listTotal || listLoading}
-                    onClick={() => setPageOffset(pageOffset + INSPECTION_PAGE_SIZE)}
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
               {selected && (
                 <InspectionDetail
                   key={selected.id}
@@ -1145,71 +1520,66 @@ export default function App() {
                   onClose={closeSelectedInspection}
                 />
               )}
-            </section>
-          )}
-          {view === 'assets' && (
-            <AssetsView
-              assets={assets}
-              assetsAvailable={assetsAvailable}
-              canWriteAssets={permissions.length === 0 || permissions.includes('assets:write')}
-              canWriteProducts={permissions.length === 0 || permissions.includes('products:write')}
-              busy={busy}
-              onCreate={handleAsset}
-              onDelete={handleDeleteAsset}
-              onRefresh={handleRefresh}
-              onNotice={setNotice}
-              onError={setError}
-            />
-          )}
-          {view === 'intelligence' && (
-            <IntelligenceView
-              assets={assets}
-              inspections={inspections}
-              permissions={permissions}
-              onNotice={setNotice}
-              onError={setError}
-            />
-          )}
-          {view === 'governance' && (
-            <GovernanceView permissions={permissions} onNotice={setNotice} onError={setError} />
-          )}
-          {view === 'workflows' && (
-            <WorkflowsView
-              canWrite={permissions.includes('workflows:write')}
-              onNotice={setNotice}
-              onError={setError}
-            />
-          )}
-          {view === 'reports' && (
-            <ReportsView
-              canReadReports={permissions.includes('reports:read')}
-              canReadAudit={permissions.includes('audit:read')}
-            />
-          )}
-          {(view === 'admin' || view === 'workspace-users') && (
-            <AdminView
-              isSuperAdmin={isSuperAdmin}
-              canManageUsers={permissions.includes('users:manage')}
-              canManageTenants={permissions.includes('tenants:manage')}
-              onNotice={setNotice}
-              onError={setError}
-            />
-          )}
-          {view === 'otp-config' && isSuperAdmin && (
-            <OtpConfigView
-              onNotice={setNotice}
-              onError={setError}
-            />
-          )}
+              {view === 'assets' && (
+                <AssetsView
+                  assets={assets}
+                  assetsAvailable={assetsAvailable}
+                  canWriteAssets={permissions.length === 0 || permissions.includes('assets:write')}
+                  canWriteProducts={permissions.length === 0 || permissions.includes('products:write')}
+                  busy={busy}
+                  onCreate={handleAsset}
+                  onDelete={handleDeleteAsset}
+                  onRefresh={handleRefresh}
+                  onNotice={setNotice}
+                  onError={setError}
+                />
+              )}
+              {view === 'intelligence' && (
+                <IntelligenceView
+                  assets={assets}
+                  inspections={inspections}
+                  permissions={permissions}
+                  onNotice={setNotice}
+                  onError={setError}
+                />
+              )}
+              {view === 'governance' && (
+                <GovernanceView permissions={permissions} onNotice={setNotice} onError={setError} />
+              )}
+              {view === 'workflows' && (
+                <WorkflowsView
+                  canWrite={permissions.includes('workflows:write')}
+                  onNotice={setNotice}
+                  onError={setError}
+                />
+              )}
+              {view === 'reports' && (
+                <ReportsView
+                  canReadReports={permissions.includes('reports:read')}
+                  canReadAudit={permissions.includes('audit:read')}
+                />
+              )}
+              {(view === 'admin' || view === 'workspace-users') && (
+                <AdminView
+                  isSuperAdmin={isSuperAdmin}
+                  canManageUsers={permissions.includes('users:manage')}
+                  canManageTenants={permissions.includes('tenants:manage')}
+                  onNotice={setNotice}
+                  onError={setError}
+                />
+              )}
+              {view === 'otp-config' && isSuperAdmin && (
+                <OtpConfigView onNotice={setNotice} onError={setError} />
+              )}
             </>
           )}
         </div>
         <footer className="page-footer">
           <span>
-            ForgeSight AI <b>•</b> Local development workspace
+            ForgeSight AI <b>•</b> Local End-to-End Workspace (v2.0)
           </span>
           <span>
-            <ShieldCheck size={14} /> Advisory mode · No machine control
+            <ShieldCheck size={14} /> Advisory mode · Human-in-the-loop safety boundary (ADR-0002)
           </span>
         </footer>
       </main>

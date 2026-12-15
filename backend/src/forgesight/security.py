@@ -30,7 +30,12 @@ from forgesight.models import (
     UserRoleAssignment,
 )
 from forgesight.oidc import JWKSCache, resolve_or_provision_oidc_user, verify_oidc_jwt
-from forgesight.rbac import BOOTSTRAP_ROLES, ensure_tenant_and_rbac, permissions_for_roles
+from forgesight.rbac import (
+    BOOTSTRAP_ROLES,
+    ensure_tenant_and_rbac,
+    normalize_role_name,
+    permissions_for_roles,
+)
 
 COOKIE_NAME = "forgesight_session"
 CSRF_COOKIE_NAME = "forgesight_csrf"
@@ -51,6 +56,8 @@ class AuthPrincipal:
     tenant_id: str
     roles: tuple[str, ...]
     permissions: frozenset[str]
+    plant_id: str | None = None
+    zone_ids: tuple[str, ...] = ()
 
     @property
     def is_super_admin(self) -> bool:
@@ -150,10 +157,12 @@ def verify_secret(candidate: str, settings: Settings) -> bool:
 def issue_session(
     settings: Settings,
     *,
-    subject: str = "local-operator",
+    subject: str = "dev-service-account",
     user_id: str | None = None,
     tenant_id: str | None = None,
     roles: tuple[str, ...] = BOOTSTRAP_ROLES,
+    plant_id: str | None = None,
+    zone_ids: tuple[str, ...] = (),
 ) -> tuple[str, str]:
     csrf_token = secrets.token_urlsafe(32)
     payload = _encode(
@@ -162,7 +171,9 @@ def issue_session(
                 "sub": subject,
                 "uid": user_id,
                 "tenant_id": tenant_id or settings.tenant_id,
-                "roles": list(roles),
+                "roles": [normalize_role_name(r) for r in roles],
+                "plant_id": plant_id,
+                "zone_ids": list(zone_ids),
                 "exp": int(time.time()) + SESSION_TTL_SECONDS,
                 "jti": str(uuid4()),
                 "csrf": csrf_token,
@@ -266,6 +277,8 @@ def _authenticate_bearer_oidc(
         tenant_id=effective_tenant_id,
         roles=db_roles,
         permissions=permissions,
+        plant_id=claims.plant_id,
+        zone_ids=claims.zone_ids,
     )
     request.state.principal = principal
     return principal
@@ -392,20 +405,28 @@ def require_principal(
 
     raw_roles = claims.get("roles")
     roles = (
-        tuple(str(item) for item in raw_roles if isinstance(item, str))
+        tuple(normalize_role_name(str(item)) for item in raw_roles if isinstance(item, str))
         if isinstance(raw_roles, list)
         else BOOTSTRAP_ROLES
     )
     if user_record is not None:
-        db_assigned = tuple(sorted({a.role.name for a in user_record.role_assignments}))
+        db_assigned = tuple(
+            sorted({normalize_role_name(a.role.name) for a in user_record.role_assignments})
+        )
         if db_assigned:
             roles = db_assigned
+    raw_plant = claims.get("plant_id")
+    raw_zones = claims.get("zone_ids")
     principal = AuthPrincipal(
         actor=str(claims["sub"]),
         user_id=str(claims["uid"]) if isinstance(claims.get("uid"), str) else None,
         tenant_id=claims_tenant_id,
         roles=roles,
         permissions=permissions_for_roles(roles),
+        plant_id=str(raw_plant) if isinstance(raw_plant, str) and raw_plant else None,
+        zone_ids=tuple(str(z) for z in raw_zones if isinstance(z, str))
+        if isinstance(raw_zones, list)
+        else (),
     )
     request.state.principal = principal
     return principal
@@ -443,6 +464,22 @@ def require_any_permission(*allowed: str) -> Callable[[AuthPrincipal], AuthPrinc
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient role permissions for this action",
+            )
+        return principal
+
+    return dependency
+
+
+def require_roles(*allowed_roles: str) -> Callable[[AuthPrincipal], AuthPrincipal]:
+    allowed = frozenset(normalize_role_name(r) for r in allowed_roles)
+
+    def dependency(
+        principal: Annotated[AuthPrincipal, Depends(require_principal)],
+    ) -> AuthPrincipal:
+        if not (allowed & frozenset(principal.roles)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User role is not authorized for this resource",
             )
         return principal
 

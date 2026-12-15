@@ -636,7 +636,7 @@ def test_review_is_attributed_and_audited(client: TestClient) -> None:
         },
     )
     assert response.status_code == 201
-    assert response.json()["reviewer"] == "local-operator"
+    assert response.json()["reviewer"] == "dev-service-account"
     events = client.get("/api/v1/audit-events").json()
     assert any(event["action"] == "inspection.review.inconclusive" for event in events)
 
@@ -718,6 +718,7 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
     expected = {
         "/api/v1/health": {"get": {"200", "503"}},
         "/api/v1/auth/login": {"post": {"200", "401", "422", "503"}},
+        "/api/v1/auth/register": {"post": {"201", "409", "422"}},
         "/api/v1/auth/login/start": {"post": {"200", "401", "403", "422", "423", "429", "503"}},
         "/api/v1/auth/login/resend-otp": {
             "post": {"200", "400", "403", "404", "422", "423", "429", "503"}
@@ -824,6 +825,22 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
             "post": {"200", "404", "422"},
         },
         "/api/v1/intelligence/simulations": {"get": {"200"}, "post": {"201", "404", "422"}},
+        "/api/v1/terminals": {"get": {"200"}, "post": {"201", "404", "409", "422"}},
+        "/api/v1/terminals/{terminal_id}/test-pa": {"post": {"200", "404"}},
+        "/api/v1/streams": {"get": {"200"}, "post": {"201", "404", "422"}},
+        "/api/v1/streams/{stream_id}": {"patch": {"200", "404", "422"}},
+        "/api/v1/streams/{stream_id}/probe": {"post": {"200", "404"}},
+        "/api/v1/streams/{stream_id}/preview": {"get": {"200", "404"}},
+        "/api/v1/streams/{stream_id}/simulate-detection": {"post": {"200", "404", "422"}},
+        "/api/v1/inspections/videos": {"post": {"202", "404", "413", "415", "422"}},
+        "/api/v1/inspections/{inspection_id}/artifacts": {"get": {"200", "404"}},
+        "/api/v1/inspections/{inspection_id}/artifacts/{artifact_id}": {"get": {"200", "404"}},
+        "/api/v1/inspections/{inspection_id}/gemini-analysis": {"get": {"200", "404"}},
+        "/api/v1/alerts": {"get": {"200", "422"}},
+        "/api/v1/alerts/sla-report": {"get": {"200"}},
+        "/api/v1/alerts/{alert_id}/acknowledge": {"post": {"200", "404", "409", "422"}},
+        "/api/v1/alerts/{alert_id}/resolve": {"post": {"200", "404", "409", "422"}},
+        "/api/v1/audit-events/verify-chain": {"get": {"200"}},
     }
     api_paths = {path: item for path, item in paths.items() if path.startswith("/api/v1/")}
     assert set(api_paths) == set(expected)
@@ -847,6 +864,7 @@ def test_openapi_contract_covers_every_implemented_api_operation(client: TestCli
             if path in {
                 "/api/v1/health",
                 "/api/v1/auth/login",
+                "/api/v1/auth/register",
                 "/api/v1/auth/login/start",
                 "/api/v1/auth/login/resend-otp",
                 "/api/v1/auth/login/verify-otp",

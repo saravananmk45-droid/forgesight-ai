@@ -4,7 +4,9 @@ services:
     environment:
       POSTGRES_DB: forgesight
       POSTGRES_USER: forgesight
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the local environment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forgesight}
+    ports:
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -14,6 +16,36 @@ services:
       retries: 20
     restart: unless-stopped
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm", "--http-port=8180"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:8180:8180"
+    volumes:
+      - ./keycloak/forgesight-prod-realm.json:/opt/keycloak/data/import/forgesight-prod-realm.json:ro
+    restart: unless-stopped
+
   api:
     build:
       context: ./backend
@@ -21,15 +53,32 @@ services:
       APP_ENV: ${APP_ENV:-development}
       APP_API_KEY: ${APP_API_KEY:?Set APP_API_KEY in the local environment}
       TENANT_ID: ${TENANT_ID:-local-development}
-      DATABASE_URL: postgresql+psycopg://forgesight:${POSTGRES_PASSWORD}@db:5432/forgesight
+      DATABASE_URL: postgresql+psycopg://forgesight:${POSTGRES_PASSWORD:-forgesight}@db:5432/forgesight
       STORAGE_PATH: /var/lib/forgesight
       MODEL_PATH: /var/lib/forgesight/models/current.npz
-      MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-10485760}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
+      MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-20971520}
+      MAX_VIDEO_BYTES: ${MAX_VIDEO_BYTES:-262144000}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODE: ${GEMINI_MODE:-mock}
+      REDIS_URL: redis://redis:6379/0
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_USE_TLS: "false"
+      AUTH_MODE: ${AUTH_MODE:-hybrid}
+      KEYCLOAK_ISSUER_URL: http://127.0.0.1:8180/realms/forgesight-prod
+      KEYCLOAK_JWKS_URL: http://keycloak:8180/realms/forgesight-prod/protocol/openid-connect/certs
+      KEYCLOAK_AUDIENCE: forgesight-api
+      KEYCLOAK_CLIENT_ID: forgesight-web
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080}
+    ports:
+      - "127.0.0.1:8000:8000"
     volumes:
       - app-storage:/var/lib/forgesight
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]

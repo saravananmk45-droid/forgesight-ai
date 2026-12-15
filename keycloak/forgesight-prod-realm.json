@@ -1,0 +1,293 @@
+{
+  "id": "forgesight-prod",
+  "realm": "forgesight-prod",
+  "displayName": "ForgeSight AI Production Realm",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "verifyEmail": false,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "maxFailureWaitSeconds": 900,
+  "accessTokenLifespan": 1800,
+  "ssoSessionIdleTimeout": 3600,
+  "ssoSessionMaxLifespan": 28800,
+  "defaultSignatureAlgorithm": "RS256",
+  "roles": {
+    "realm": [
+      {
+        "name": "platform_super_admin",
+        "description": "Enterprise IT/OT Architect: multi-tenant provisioning, Keycloak sync, global diagnostics (no quality disposition rights)"
+      },
+      {
+        "name": "plant_admin",
+        "description": "Factory/Plant Manager: plant/line/zone/machine hierarchy, streams, Zone PA terminals, shift routing"
+      },
+      {
+        "name": "quality_engineer",
+        "description": "Quality Engineer: inspection policies, fingerprints, defect email triage, root-cause investigations, dispositions, model approvals"
+      },
+      {
+        "name": "machine_operator",
+        "description": "Shop-Floor Machine Operator: live zone HMI, TTS stop announcements, photo/video uploads, sensor context linking"
+      },
+      {
+        "name": "maintenance_engineer",
+        "description": "Reliability/Maintenance Engineer: pre-breakdown equipment alerts, telemetry drift, maintenance logs, What-If simulations"
+      },
+      {
+        "name": "ml_engineer",
+        "description": "Industrial AI/CV Engineer: rights-cleared datasets, model & Gemini prompt pipelines, drift monitoring, SoD submission"
+      },
+      {
+        "name": "compliance_auditor",
+        "description": "Internal/ISO/IATF Auditor: strictly read-only audit logs, SHA-256 evidence chains, SLA exports"
+      }
+    ]
+  },
+  "defaultRoles": ["machine_operator"],
+  "clientScopes": [
+    {
+      "name": "forgesight-claims",
+      "description": "Injects tenant_id, plant_id, zone_ids, and realm roles into ForgeSight tokens",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "tenant_id-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "plant_id-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "plant_id",
+            "claim.name": "plant_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "zone_ids-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "zone_ids",
+            "claim.name": "zone_ids",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "audience-forgesight-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "forgesight-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "forgesight-web",
+      "name": "ForgeSight AI Web Workspace",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "protocol": "openid-connect",
+      "rootUrl": "http://localhost:5173",
+      "baseUrl": "/",
+      "redirectUris": [
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*",
+        "http://localhost:8080/*",
+        "http://127.0.0.1:8080/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "openid",
+        "profile",
+        "email",
+        "roles",
+        "forgesight-claims"
+      ]
+    },
+    {
+      "clientId": "forgesight-api",
+      "name": "ForgeSight AI Backend API",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "secret": "forgesight-api-local-dev-secret-change-me",
+      "defaultClientScopes": [
+        "openid",
+        "profile",
+        "email",
+        "roles",
+        "forgesight-claims"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "superadmin",
+      "email": "superadmin@forgesight.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Enterprise",
+      "lastName": "Architect",
+      "attributes": {
+        "tenant_id": ["local-development"],
+        "plant_id": ["PLANT-01"],
+        "zone_ids": ["ZONE-STAMP-01", "ZONE-WELD-02"]
+      },
+      "credentials": [
+        { "type": "password", "value": "ForgeSight!2026", "temporary": false }
+      ],
+      "realmRoles": ["platform_super_admin"]
+    },
+    {
+      "username": "plantadmin",
+      "email": "plantadmin@forgesight.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Plant",
+      "lastName": "Manager",
+      "attributes": {
+        "tenant_id": ["local-development"],
+        "plant_id": ["PLANT-01"],
+        "zone_ids": ["ZONE-STAMP-01", "ZONE-WELD-02"]
+      },
+      "credentials": [
+        { "type": "password", "value": "ForgeSight!2026", "temporary": false }
+      ],
+      "realmRoles": ["plant_admin"]
+    },
+    {
+      "username": "qe",
+      "email": "qe@forgesight.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Quality",
+      "lastName": "Engineer",
+      "attributes": {
+        "tenant_id": ["local-development"],
+        "plant_id": ["PLANT-01"],
+        "zone_ids": ["ZONE-STAMP-01", "ZONE-WELD-02"]
+      },
+      "credentials": [
+        { "type": "password", "value": "ForgeSight!2026", "temporary": false }
+      ],
+      "realmRoles": ["quality_engineer"]
+    },
+    {
+      "username": "operator",
+      "email": "operator@forgesight.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Machine",
+      "lastName": "Operator",
+      "attributes": {
+        "tenant_id": ["local-development"],
+        "plant_id": ["PLANT-01"],
+        "zone_ids": ["ZONE-STAMP-01"]
+      },
+      "credentials": [
+        { "type": "password", "value": "ForgeSight!2026", "temporary": false }
+      ],
+      "realmRoles": ["machine_operator"]
+    },
+    {
+      "username": "maint",
+      "email": "maint@forgesight.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Maintenance",
+      "lastName": "Engineer",
+      "attributes": {
+        "tenant_id": ["local-development"],
+        "plant_id": ["PLANT-01"],
+        "zone_ids": ["ZONE-STAMP-01", "ZONE-WELD-02"]
+      },
+      "credentials": [
+        { "type": "password", "value": "ForgeSight!2026", "temporary": false }
+      ],
+      "realmRoles": ["maintenance_engineer"]
+    },
+    {
+      "username": "ml",
+      "email": "ml@forgesight.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "ML",
+      "lastName": "Engineer",
+      "attributes": {
+        "tenant_id": ["local-development"],
+        "plant_id": ["PLANT-01"],
+        "zone_ids": ["ZONE-STAMP-01", "ZONE-WELD-02"]
+      },
+      "credentials": [
+        { "type": "password", "value": "ForgeSight!2026", "temporary": false }
+      ],
+      "realmRoles": ["ml_engineer"]
+    },
+    {
+      "username": "auditor",
+      "email": "auditor@forgesight.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Compliance",
+      "lastName": "Auditor",
+      "attributes": {
+        "tenant_id": ["local-development"],
+        "plant_id": ["PLANT-01"],
+        "zone_ids": ["ZONE-STAMP-01", "ZONE-WELD-02"]
+      },
+      "credentials": [
+        { "type": "password", "value": "ForgeSight!2026", "temporary": false }
+      ],
+      "realmRoles": ["compliance_auditor"]
+    }
+  ]
+}

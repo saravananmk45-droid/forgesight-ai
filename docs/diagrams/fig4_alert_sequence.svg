@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 410" width="920" height="410">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1c5c67"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b2453b"/>
+    </marker>
+  </defs>
+  <style>
+    .title { font: 700 15px 'Segoe UI', Arial, sans-serif; fill: #102b35; }
+    .actor { font: 700 10.5px 'Segoe UI', Arial, sans-serif; fill: #ffffff; }
+    .msg { font: 600 9.5px 'Segoe UI', Arial, sans-serif; fill: #102b35; }
+    .msg-red { font: 700 9.5px 'Segoe UI', Arial, sans-serif; fill: #9c332b; }
+    .time { font: 700 9px Consolas, monospace; fill: #287a70; }
+  </style>
+  <rect x="0" y="0" width="920" height="410" fill="#ffffff"/>
+  <text x="20" y="28" class="title">ForgeSight AI — Sub-2-Second CRITICAL_STOP Alert, Zone Voice Stop &amp; Audit Sequence</text>
+
+  <!-- Lifelines -->
+  <rect x="20" y="48" width="115" height="32" rx="5" fill="#1c5c67"/><text x="77" y="68" text-anchor="middle" class="actor">Stream / Upload</text>
+  <rect x="165" y="48" width="125" height="32" rx="5" fill="#102b35"/><text x="227" y="68" text-anchor="middle" class="actor">FastAPI + Gemini</text>
+  <rect x="320" y="48" width="130" height="32" rx="5" fill="#287a70"/><text x="385" y="68" text-anchor="middle" class="actor">DB + ./storage + Redis</text>
+  <rect x="480" y="48" width="125" height="32" rx="5" fill="#b45309"/><text x="542" y="68" text-anchor="middle" class="actor">Local Worker/Mailpit</text>
+  <rect x="635" y="48" width="130" height="32" rx="5" fill="#b2453b"/><text x="700" y="68" text-anchor="middle" class="actor">Zone HMI + TTS</text>
+  <rect x="785" y="48" width="115" height="32" rx="5" fill="#365057"/><text x="842" y="68" text-anchor="middle" class="actor">QE / Maint. Eng</text>
+
+  <line x1="77" y1="80" x2="77" y2="390" stroke="#bfd0d4" stroke-dasharray="4,3"/>
+  <line x1="227" y1="80" x2="227" y2="390" stroke="#bfd0d4" stroke-dasharray="4,3"/>
+  <line x1="385" y1="80" x2="385" y2="390" stroke="#bfd0d4" stroke-dasharray="4,3"/>
+  <line x1="542" y1="80" x2="542" y2="390" stroke="#bfd0d4" stroke-dasharray="4,3"/>
+  <line x1="700" y1="80" x2="700" y2="390" stroke="#bfd0d4" stroke-dasharray="4,3"/>
+  <line x1="842" y1="80" x2="842" y2="390" stroke="#bfd0d4" stroke-dasharray="4,3"/>
+
+  <!-- Step 1 -->
+  <text x="14" y="108" class="time">t=0.0s</text>
+  <line x1="77" y1="105" x2="225" y2="105" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="150" y="99" text-anchor="middle" class="msg">1. Keyframe + Telemetry</text>
+
+  <!-- Step 2 -->
+  <text x="14" y="142" class="time">t=0.3s</text>
+  <line x1="227" y1="138" x2="383" y2="138" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="305" y="132" text-anchor="middle" class="msg">2. Stage 1 CV + Gemini JSON -&gt; SHA-256 Vault</text>
+
+  <!-- Step 3 -->
+  <text x="14" y="176" class="time">t=0.9s</text>
+  <line x1="227" y1="172" x2="383" y2="172" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="305" y="166" text-anchor="middle" class="msg">3. Persist AlertEvent + Check Redis 60s Cooldown</text>
+
+  <!-- Step 4 -->
+  <text x="14" y="212" class="time">t=1.1s</text>
+  <line x1="227" y1="208" x2="698" y2="208" stroke="#b2453b" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <text x="462" y="201" text-anchor="middle" class="msg-red">4. WebSocket CRITICAL_STOP -&gt; Red Modal + Web Speech TTS</text>
+
+  <!-- Step 5 -->
+  <text x="14" y="246" class="time">t=1.2s</text>
+  <line x1="227" y1="242" x2="540" y2="242" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="383" y="236" text-anchor="middle" class="msg">5. Enqueue Email Task (Outbox)</text>
+
+  <!-- Step 6 -->
+  <text x="14" y="278" class="time">t=1.8s</text>
+  <line x1="542" y1="274" x2="840" y2="274" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="690" y="268" text-anchor="middle" class="msg">6. Mailpit/SMTP HTML Email + Snapshot + Deep-Link</text>
+
+  <!-- Step 7 -->
+  <text x="14" y="314" class="time">t&lt;15s</text>
+  <line x1="700" y1="310" x2="229" y2="310" stroke="#b2453b" stroke-width="1.6" marker-end="url(#arrow-red)"/>
+  <text x="465" y="304" text-anchor="middle" class="msg-red">7. Operator Executes Physical Stop SOP + Ack &amp; Stop Timestamp</text>
+
+  <!-- Step 8 -->
+  <text x="14" y="350" class="time">t+min</text>
+  <line x1="842" y1="346" x2="229" y2="346" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="535" y="340" text-anchor="middle" class="msg">8. QE Root-Cause Investigation &amp; Final Human Disposition</text>
+
+  <!-- Step 9 -->
+  <line x1="227" y1="378" x2="383" y2="378" stroke="#1c5c67" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="305" y="372" text-anchor="middle" class="msg">9. Append Immutable AuditEvent SLA Chain</text>
+</svg>

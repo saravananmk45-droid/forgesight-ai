@@ -1,17 +1,23 @@
 import type {
   AIModelRecord,
   AdaptivePlanRecord,
+  AlertEventRecord,
+  AlertSlaReport,
   ApprovalRecord,
   Asset,
+  AuditChainVerification,
   AuditEventRecord,
+  CameraStreamRecord,
   ComponentRecord,
   DatasetRecord,
   DatasetVersionRecord,
+  GeminiAnalysisRecord,
   Inspection,
   InspectionReport,
   InspectionSummary,
   InvestigationPacketRecord,
   MaintenanceRecord,
+  MediaArtifactRecord,
   ModelStatus,
   ModelVersionRecord,
   NotificationRecord,
@@ -26,6 +32,7 @@ import type {
   ProductionBatch,
   QualityForecastRecord,
   QualityMemoryRecord,
+  RegisterPayload,
   ReviewRecord,
   RoleRecord,
   ServiceHealth,
@@ -36,6 +43,7 @@ import type {
   UserAccountRecord,
   WorkflowDef,
   WorkflowExecutionRecord,
+  ZoneTerminalRecord,
 } from './types'
 
 const API = import.meta.env.VITE_API_BASE_URL || '/api/v1'
@@ -362,4 +370,86 @@ export const api = {
     request<SimulationRunRecord>('/intelligence/simulations', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
+
+  registerAccount: (body: RegisterPayload) =>
+    request<UserAccountRecord>('/auth/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+  localLogin: (username: string, password: string) =>
+    request<{ status: string }>('/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }),
+    }),
+  oidcConfig: () => request<{ auth_mode: string; oidc_enabled: boolean; issuer_url: string | null; client_id: string | null }>('/auth/oidc/config'),
+  oidcExchangeSession: (bearerToken: string) =>
+    request<{ status: string; actor: string; tenant_id: string; roles: string[] }>('/auth/oidc/session', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bearerToken}` },
+    }),
+
+  streams: () => request<CameraStreamRecord[]>('/streams'),
+  createStream: (body: {
+    machine_external_id: string
+    name: string
+    protocol: 'rtsp' | 'onvif' | 'webcam' | 'mp4_simulator'
+    stream_uri: string
+    target_fps: number
+    screening_threshold?: number
+  }) =>
+    request<CameraStreamRecord>('/streams', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+  probeStream: (streamId: string) =>
+    request<Record<string, unknown>>(`/streams/${encodeURIComponent(streamId)}/probe`, { method: 'POST' }),
+  simulateStreamDetection: (streamId: string, defectMode = 'hairline_crack_critical') =>
+    request<{ inspection_id: string; alert_id: string | null; severity: string; defect_category: string; confidence_score: number }>(
+      `/streams/${encodeURIComponent(streamId)}/simulate-detection?defect_mode=${encodeURIComponent(defectMode)}`,
+      { method: 'POST' },
+    ),
+  streamPreviewUrl: (streamId: string) => `${API}/streams/${encodeURIComponent(streamId)}/preview`,
+
+  terminals: () => request<ZoneTerminalRecord[]>('/terminals'),
+  createTerminal: (body: {
+    zone_external_id: string
+    terminal_code: string
+    tts_voice?: string
+    tts_rate?: number
+    qe_emails: string[]
+    maint_emails: string[]
+  }) =>
+    request<ZoneTerminalRecord>('/terminals', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+  testTerminalPa: (terminalId: string) =>
+    request<{ status: string; zone_external_id: string }>(`/terminals/${encodeURIComponent(terminalId)}/test-pa`, { method: 'POST' }),
+
+  uploadVideoInspection: (formData: FormData) =>
+    request<Inspection>('/inspections/videos', { method: 'POST', body: formData }),
+  inspectionArtifacts: (inspectionId: string) =>
+    request<MediaArtifactRecord[]>(`/inspections/${encodeURIComponent(inspectionId)}/artifacts`),
+  artifactUrl: (inspectionId: string, artifactId: string) =>
+    `${API}/inspections/${encodeURIComponent(inspectionId)}/artifacts/${encodeURIComponent(artifactId)}`,
+  geminiAnalysis: (inspectionId: string) =>
+    request<GeminiAnalysisRecord>(`/inspections/${encodeURIComponent(inspectionId)}/gemini-analysis`),
+
+  alerts: (params: { status?: string; severity?: string } = {}) => {
+    const q = new URLSearchParams()
+    if (params.status) q.set('status', params.status)
+    if (params.severity) q.set('severity', params.severity)
+    const suffix = q.toString() ? `?${q.toString()}` : ''
+    return request<AlertEventRecord[]>(`/alerts${suffix}`)
+  },
+  acknowledgeAlert: (alertId: string, machineStoppedConfirmed = true, note = '') =>
+    request<AlertEventRecord>(`/alerts/${encodeURIComponent(alertId)}/acknowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machine_stopped_confirmed: machineStoppedConfirmed, note }),
+    }),
+  resolveAlert: (alertId: string, disposition: 'confirmed_defect' | 'false_positive' | 'inconclusive' | 'escalation_requested', note: string) =>
+    request<AlertEventRecord>(`/alerts/${encodeURIComponent(alertId)}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ disposition, note }),
+    }),
+  alertSlaReport: () => request<AlertSlaReport>('/alerts/sla-report'),
+  verifyAuditChain: () => request<AuditChainVerification>('/audit-events/verify-chain'),
 }

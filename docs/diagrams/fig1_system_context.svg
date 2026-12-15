@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" width="920" height="460">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1c5c67"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b2453b"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+  </defs>
+  <style>
+    .title { font: 700 15px 'Segoe UI', Arial, sans-serif; fill: #102b35; }
+    .zone-label { font: 700 10.5px 'Segoe UI', Arial, sans-serif; fill: #287a70; letter-spacing: 0.7px; }
+    .box-title { font: 700 11.5px 'Segoe UI', Arial, sans-serif; fill: #102b35; }
+    .box-sub { font: 400 10px 'Segoe UI', Arial, sans-serif; fill: #4a6066; }
+    .warn-lbl { font: 700 10.5px 'Segoe UI', Arial, sans-serif; fill: #9c332b; }
+  </style>
+
+  <rect x="0" y="0" width="920" height="460" fill="#ffffff"/>
+  <text x="20" y="28" class="title">ForgeSight AI — Local End-to-End System Context &amp; ISO 13849 / IEC 61508 Safety Boundary</text>
+
+  <!-- Shop Floor / Local Simulators -->
+  <rect x="18" y="46" width="250" height="390" rx="10" fill="#f7f9f9" stroke="#9bb3b8" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <text x="32" y="66" class="zone-label">SHOP FLOOR / LOCAL SOURCES</text>
+
+  <rect x="34" y="82" width="218" height="72" rx="8" fill="#ffffff" stroke="#1c5c67" stroke-width="1.5"/>
+  <text x="143" y="105" text-anchor="middle" class="box-title">Track 1: Live Stream Sources</text>
+  <text x="143" y="122" text-anchor="middle" class="box-sub">RTSP/ONVIF, USB Webcam,</text>
+  <text x="143" y="137" text-anchor="middle" class="box-sub">or Local Looped MP4 Simulator</text>
+
+  <rect x="34" y="168" width="218" height="68" rx="8" fill="#ffffff" stroke="#1c5c67" stroke-width="1.5"/>
+  <text x="143" y="190" text-anchor="middle" class="box-title">Track 2: Manual Media Uploads</text>
+  <text x="143" y="207" text-anchor="middle" class="box-sub">Images (JPEG/PNG/WebP/BMP &lt;=20M)</text>
+  <text x="143" y="222" text-anchor="middle" class="box-sub">Videos (MP4/MOV/AVI/WebM &lt;=250M)</text>
+
+  <rect x="34" y="250" width="218" height="68" rx="8" fill="#ffffff" stroke="#6b7e84" stroke-width="1.5"/>
+  <text x="143" y="272" text-anchor="middle" class="box-title">PLC / SCADA Telemetry (RO)</text>
+  <text x="143" y="289" text-anchor="middle" class="box-sub">Force, Temp, Vibration, Current</text>
+  <text x="143" y="304" text-anchor="middle" class="box-sub">Exact decimal + RFC 3339 TZ</text>
+
+  <rect x="34" y="332" width="218" height="88" rx="8" fill="#fff5f4" stroke="#b2453b" stroke-width="1.6"/>
+  <text x="143" y="354" text-anchor="middle" class="warn-lbl">SAFETY BOUNDARY (ADR-0002)</text>
+  <text x="143" y="372" text-anchor="middle" class="box-sub">Zero autonomous PLC relay writes.</text>
+  <text x="143" y="387" text-anchor="middle" class="box-sub">Physical stops via Human Operator</text>
+  <text x="143" y="402" text-anchor="middle" class="box-sub">SOP or certified ISO 13849 interlocks.</text>
+
+  <!-- Core Local Platform -->
+  <rect x="296" y="46" width="356" height="390" rx="10" fill="#eef6f4" stroke="#287a70" stroke-width="1.8"/>
+  <text x="312" y="66" class="zone-label">LOCAL END-TO-END WORKSTATION / DOCKER STACK</text>
+
+  <rect x="314" y="82" width="320" height="62" rx="8" fill="#ffffff" stroke="#1c5c67" stroke-width="1.5"/>
+  <text x="474" y="105" text-anchor="middle" class="box-title">React 19 Web Console &amp; Zone HMI</text>
+  <text x="474" y="122" text-anchor="middle" class="box-sub">Live Camera Wall, Timeline Scrubber,</text>
+  <text x="474" y="136" text-anchor="middle" class="box-sub">Red Stop Overlay + Web Speech TTS</text>
+
+  <rect x="314" y="158" width="320" height="66" rx="8" fill="#102b35" stroke="#102b35" stroke-width="1.5"/>
+  <text x="474" y="180" text-anchor="middle" class="box-title" style="fill:#ffffff;">FastAPI API + WebSocket Gateway (/api/v1)</text>
+  <text x="474" y="198" text-anchor="middle" class="box-sub" style="fill:#cde2de;">Keycloak OIDC JWT (7 Roles), RBAC,</text>
+  <text x="474" y="213" text-anchor="middle" class="box-sub" style="fill:#cde2de;">Idempotency, Outbox &amp; Zone WS Push</text>
+
+  <rect x="314" y="238" width="320" height="64" rx="8" fill="#ffffff" stroke="#287a70" stroke-width="1.5"/>
+  <text x="474" y="259" text-anchor="middle" class="box-title">Two-Stage Multimodal AI + Workers</text>
+  <text x="474" y="276" text-anchor="middle" class="box-sub">Stage 1: FFmpeg/OpenCV/ONNX Screening</text>
+  <text x="474" y="291" text-anchor="middle" class="box-sub">Stage 2: Google Gemini API (GEMINI_API_KEY)</text>
+
+  <rect x="314" y="316" width="154" height="58" rx="8" fill="#ffffff" stroke="#287a70" stroke-width="1.5"/>
+  <text x="391" y="338" text-anchor="middle" class="box-title">PostgreSQL 16</text>
+  <text x="391" y="354" text-anchor="middle" class="box-sub">or SQLite (Dev)</text>
+  <text x="391" y="367" text-anchor="middle" class="box-sub">Ledger &amp; Telemetry</text>
+
+  <rect x="480" y="316" width="154" height="58" rx="8" fill="#ffffff" stroke="#287a70" stroke-width="1.5"/>
+  <text x="557" y="338" text-anchor="middle" class="box-title">Local Vault + Redis</text>
+  <text x="557" y="354" text-anchor="middle" class="box-sub">./storage SHA-256</text>
+  <text x="557" y="367" text-anchor="middle" class="box-sub">&amp; Alert Cooldown</text>
+
+  <rect x="314" y="384" width="320" height="38" rx="6" fill="#e6f2ef" stroke="#287a70" stroke-width="1.2"/>
+  <text x="474" y="407" text-anchor="middle" class="box-sub" style="font-weight:600;fill:#102b35;">Local Keycloak 26+: forgesight-prod (7 Roles + SoD)</text>
+
+  <!-- Response & Governance -->
+  <rect x="678" y="46" width="224" height="390" rx="10" fill="#f7f9f9" stroke="#9bb3b8" stroke-width="1.5"/>
+  <text x="692" y="66" class="zone-label">LOCAL RESPONSE &amp; GOVERNANCE</text>
+
+  <rect x="694" y="82" width="192" height="74" rx="8" fill="#fff5f4" stroke="#b2453b" stroke-width="1.5"/>
+  <text x="790" y="104" text-anchor="middle" class="warn-lbl">Zone HMI &amp; Web Speech TTS</text>
+  <text x="790" y="121" text-anchor="middle" class="box-sub">&lt;2s Red Stop Overlay + Voice</text>
+  <text x="790" y="136" text-anchor="middle" class="box-sub">Machine Operator SOP &amp; Ack</text>
+
+  <rect x="694" y="170" width="192" height="74" rx="8" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+  <text x="790" y="192" text-anchor="middle" class="box-title" style="fill:#92400e;">Local SMTP / Mailpit Email</text>
+  <text x="790" y="209" text-anchor="middle" class="box-sub">Instant HTML Alert to</text>
+  <text x="790" y="224" text-anchor="middle" class="box-sub">Quality &amp; Maintenance Eng.</text>
+
+  <rect x="694" y="258" width="192" height="74" rx="8" fill="#ffffff" stroke="#1c5c67" stroke-width="1.5"/>
+  <text x="790" y="280" text-anchor="middle" class="box-title">Engineering &amp; ML Ops</text>
+  <text x="790" y="297" text-anchor="middle" class="box-sub">Root-Cause Investigation,</text>
+  <text x="790" y="312" text-anchor="middle" class="box-sub">Dispositions &amp; SoD Approvals</text>
+
+  <rect x="694" y="346" width="192" height="74" rx="8" fill="#ffffff" stroke="#6b7e84" stroke-width="1.5"/>
+  <text x="790" y="368" text-anchor="middle" class="box-title">ISO / IATF Compliance</text>
+  <text x="790" y="385" text-anchor="middle" class="box-sub">SHA-256 Evidence Chain,</text>
+  <text x="790" y="400" text-anchor="middle" class="box-sub">SLA &amp; Audit Ledger Exports</text>
+
+  <line x1="252" y1="118" x2="312" y2="180" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="252" y1="202" x2="312" y2="195" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="252" y1="284" x2="312" y2="270" stroke="#1c5c67" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="634" y1="115" x2="692" y2="115" stroke="#b2453b" stroke-width="1.8" marker-end="url(#arrow-red)"/>
+  <line x1="634" y1="195" x2="692" y2="205" stroke="#b45309" stroke-width="1.6" marker-end="url(#arrow-amber)"/>
+  <line x1="634" y1="270" x2="692" y2="295" stroke="#1c5c67" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="634" y1="345" x2="692" y2="380" stroke="#1c5c67" stroke-width="1.5" marker-end="url(#arrow)"/>
+</svg>

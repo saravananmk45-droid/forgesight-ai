@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -19,14 +20,18 @@ from forgesight.models import (
     ProcessMeasurement,
     Product,
     ProductionBatch,
+    ZoneTerminal,
 )
 from forgesight.rbac import ensure_tenant_and_rbac
 from forgesight.routers.deps import (
     AssetsReadDep,
     AssetsWriteDep,
+    MaintenanceWriteDep,
     ProductsReadDep,
     ProductsWriteDep,
     SessionDep,
+    StreamsReadDep,
+    TerminalsManageDep,
 )
 from forgesight.schemas import (
     AssetCreate,
@@ -40,7 +45,10 @@ from forgesight.schemas import (
     MaintenanceRead,
     ProductCreate,
     ProductRead,
+    ZoneTerminalCreate,
+    ZoneTerminalRead,
 )
+from forgesight.services.alert_engine import ZONE_WS_MANAGER
 
 router = APIRouter()
 
@@ -93,6 +101,7 @@ def create_asset(
         external_id=payload.external_id,
         name=payload.name,
         asset_type=payload.asset_type,
+        manufacturing_stage=payload.manufacturing_stage,
     )
     session.add(asset)
     try:
@@ -497,7 +506,7 @@ def create_maintenance_record(
     asset_external_id: str,
     payload: MaintenanceCreate,
     session: SessionDep,
-    principal: AssetsWriteDep,
+    principal: MaintenanceWriteDep,
 ) -> MaintenanceRecord:
     tenant_id = principal.tenant_id
     ensure_tenant_and_rbac(session, tenant_id)
@@ -559,3 +568,123 @@ def create_maintenance_record(
         ) from exc
     session.refresh(record)
     return record
+
+
+def _terminal_read(term: ZoneTerminal, zone_ext: str) -> ZoneTerminalRead:
+    return ZoneTerminalRead(
+        id=term.id,
+        zone_asset_id=term.zone_asset_id,
+        zone_external_id=zone_ext,
+        terminal_code=term.terminal_code,
+        tts_voice=term.tts_voice,
+        tts_rate=term.tts_rate,
+        qe_emails=json.loads(term.qe_emails_json),
+        maint_emails=json.loads(term.maint_emails_json),
+        ws_connected=term.ws_connected,
+        last_heartbeat_at=term.last_heartbeat_at,
+        created_at=term.created_at,
+    )
+
+
+@router.get("/terminals", response_model=list[ZoneTerminalRead])
+def list_zone_terminals(
+    session: SessionDep, principal: StreamsReadDep
+) -> list[ZoneTerminalRead]:
+    rows = session.scalars(
+        select(ZoneTerminal)
+        .where(ZoneTerminal.tenant_id == principal.tenant_id)
+        .order_by(ZoneTerminal.terminal_code.asc())
+    ).all()
+    zone_map = {
+        a.id: a.external_id
+        for a in session.scalars(select(Asset).where(Asset.tenant_id == principal.tenant_id)).all()
+    }
+    return [_terminal_read(row, zone_map.get(row.zone_asset_id, "ZONE-DEFAULT")) for row in rows]
+
+
+@router.post("/terminals", response_model=ZoneTerminalRead, status_code=status.HTTP_201_CREATED)
+def create_zone_terminal(
+    payload: ZoneTerminalCreate,
+    session: SessionDep,
+    principal: TerminalsManageDep,
+) -> ZoneTerminalRead:
+    tenant_id = principal.tenant_id
+    ensure_tenant_and_rbac(session, tenant_id)
+    zone = session.scalar(
+        select(Asset).where(
+            Asset.tenant_id == tenant_id,
+            Asset.external_id == payload.zone_external_id,
+        )
+    )
+    if zone is None:
+        raise HTTPException(status_code=404, detail="Target zone asset was not found")
+    term = ZoneTerminal(
+        tenant_id=tenant_id,
+        zone_asset_id=zone.id,
+        terminal_code=payload.terminal_code,
+        tts_voice=payload.tts_voice,
+        tts_rate=payload.tts_rate,
+        qe_emails_json=json.dumps(payload.qe_emails),
+        maint_emails_json=json.dumps(payload.maint_emails),
+    )
+    session.add(term)
+    try:
+        session.flush()
+        session.add(
+            AuditEvent(
+                tenant_id=tenant_id,
+                actor=principal.actor,
+                action="terminal.configured",
+                target_id=term.id,
+            )
+        )
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Terminal code already exists in tenant",
+        ) from exc
+    session.refresh(term)
+    return _terminal_read(term, zone.external_id)
+
+
+@router.post("/terminals/{terminal_id}/test-pa")
+def test_zone_terminal_pa(
+    terminal_id: str,
+    background_tasks: BackgroundTasks,
+    session: SessionDep,
+    principal: TerminalsManageDep,
+) -> dict[str, str]:
+    term = session.scalar(
+        select(ZoneTerminal).where(
+            ZoneTerminal.id == terminal_id,
+            ZoneTerminal.tenant_id == principal.tenant_id,
+        )
+    )
+    if term is None:
+        raise HTTPException(status_code=404, detail="Zone terminal not found")
+    zone = session.get(Asset, term.zone_asset_id)
+    zone_ext = zone.external_id if zone is not None else "ZONE-DEFAULT"
+    payload = {
+        "event_type": "PA_TEST_CHIME",
+        "zone_id": zone_ext,
+        "terminal_code": term.terminal_code,
+        "tts_announcement": (
+            f"Attention Zone {zone_ext}. ForgeSight PA audio verification check complete."
+        ),
+        "severity": "INFO",
+    }
+    background_tasks.add_task(
+        ZONE_WS_MANAGER.broadcast_zone, principal.tenant_id, zone_ext, payload
+    )
+    session.add(
+        AuditEvent(
+            tenant_id=principal.tenant_id,
+            actor=principal.actor,
+            action="terminal.tested",
+            target_id=term.id,
+        )
+    )
+    session.commit()
+    return {"status": "dispatched", "zone_external_id": zone_ext}

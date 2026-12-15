@@ -34,6 +34,7 @@ from forgesight.schemas import (
     WorkflowExecutionTransition,
     WorkflowRead,
 )
+from forgesight.services.audit_chain import verify_audit_chain
 
 router = APIRouter()
 
@@ -367,10 +368,17 @@ def list_audit_events(
             "actor": row.actor,
             "action": row.action,
             "target_id": row.target_id,
+            "prev_hash": row.prev_hash,
+            "event_hash": row.event_hash,
             "created_at": row.created_at,
         }
         for row in rows
     ]
+
+
+@router.get("/audit-events/verify-chain")
+def audit_verify_chain(session: SessionDep, principal: AuditReadDep) -> dict[str, object]:
+    return verify_audit_chain(session, tenant_id=principal.tenant_id)
 
 
 @router.get("/reports/inspections", response_model=InspectionReportRead)

@@ -62,8 +62,9 @@ class UserRead(BaseModel):
 class AssetCreate(BaseModel):
     external_id: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=200)
-    asset_type: Literal["plant", "line", "workstation", "machine"] = "workstation"
+    asset_type: Literal["plant", "line", "zone", "workstation", "machine"] = "workstation"
     parent_external_id: str | None = Field(default=None, min_length=1, max_length=100)
+    manufacturing_stage: str | None = Field(default=None, max_length=40)
 
 
 class AssetRead(BaseModel):
@@ -74,6 +75,7 @@ class AssetRead(BaseModel):
     name: str
     asset_type: str
     parent_id: str | None = None
+    manufacturing_stage: str | None = None
     lifecycle_status: str = "active"
     created_at: datetime
 
@@ -860,3 +862,158 @@ class OtpLockoutRead(BaseModel):
 class OtpPolicyBundleRead(BaseModel):
     config: OtpConfigRead
     active_lockouts: list[OtpLockoutRead]
+
+
+class RegisterRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=200)
+    email: str = Field(min_length=5, max_length=255)
+    employee_id: str = Field(min_length=2, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
+    password: str = Field(min_length=12, max_length=256)
+    requested_role: Literal[
+        "plant_admin",
+        "quality_engineer",
+        "machine_operator",
+        "maintenance_engineer",
+        "ml_engineer",
+        "compliance_auditor",
+    ] = "machine_operator"
+    plant_id: str | None = Field(default="PLANT-01", max_length=100)
+    zone_ids: list[str] = Field(default_factory=list)
+    shift: Literal["day_a", "swing_b", "night_c"] = "day_a"
+
+
+class CameraStreamCreate(BaseModel):
+    machine_external_id: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=2, max_length=200)
+    protocol: Literal["rtsp", "onvif", "webcam", "mp4_simulator"] = "mp4_simulator"
+    stream_uri: str = Field(min_length=3, max_length=500)
+    target_fps: float = Field(default=2.0, ge=0.5, le=10.0)
+    screening_threshold: float = Field(default=0.35, ge=0.05, le=0.95)
+
+
+class CameraStreamUpdate(BaseModel):
+    status: Literal["live", "degraded", "offline", "paused"] | None = None
+    target_fps: float | None = Field(default=None, ge=0.5, le=10.0)
+    screening_threshold: float | None = Field(default=None, ge=0.05, le=0.95)
+
+
+class CameraStreamRead(BaseModel):
+    id: str
+    machine_asset_id: str
+    machine_external_id: str
+    zone_external_id: str | None = None
+    name: str
+    protocol: str
+    stream_uri_redacted: str
+    target_fps: float
+    screening_threshold: float
+    status: str
+    last_frame_at: datetime | None = None
+    consecutive_failures: int
+    created_at: datetime
+
+
+class ZoneTerminalCreate(BaseModel):
+    zone_external_id: str = Field(min_length=1, max_length=100)
+    terminal_code: str = Field(min_length=2, max_length=100)
+    tts_voice: str = Field(default="en-US", max_length=80)
+    tts_rate: float = Field(default=0.95, ge=0.5, le=1.5)
+    qe_emails: list[str] = Field(default_factory=list)
+    maint_emails: list[str] = Field(default_factory=list)
+
+
+class ZoneTerminalRead(BaseModel):
+    id: str
+    zone_asset_id: str
+    zone_external_id: str
+    terminal_code: str
+    tts_voice: str
+    tts_rate: float
+    qe_emails: list[str]
+    maint_emails: list[str]
+    ws_connected: bool
+    last_heartbeat_at: datetime | None = None
+    created_at: datetime
+
+
+class MediaArtifactRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    inspection_id: str
+    artifact_type: str
+    mime_type: str
+    byte_size: int
+    sha256: str
+    width_px: int
+    height_px: int
+    duration_ms: int | None = None
+    fps: float | None = None
+    frame_timestamp_ms: int | None = None
+    created_at: datetime
+
+
+class GeminiAnalysisRead(BaseModel):
+    id: str
+    inspection_id: str
+    gemini_model: str
+    prompt_version: str
+    schema_version: str
+    defect_category: str
+    severity: str
+    confidence_score: float
+    visual_citations: dict[str, object]
+    advisory_hypotheses: list[dict[str, object]]
+    containment_actions: list[str]
+    visual_evidence_summary: str
+    raw_response_sha256: str
+    status: str
+    latency_ms: float
+    created_at: datetime
+
+
+class NotificationDeliveryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    alert_event_id: str
+    channel: str
+    recipient: str
+    status: str
+    retry_count: int
+    latency_ms: float
+    error_detail: str | None = None
+    dispatched_at: datetime
+
+
+class AlertEventRead(BaseModel):
+    id: str
+    zone_external_id: str | None = None
+    machine_external_id: str
+    inspection_id: str
+    gemini_analysis_id: str | None = None
+    severity: str
+    defect_category: str
+    deduplicated_parent_id: str | None = None
+    status: str
+    detected_at: datetime
+    acknowledged_by: str | None = None
+    acknowledged_at: datetime | None = None
+    machine_stopped_at: datetime | None = None
+    ack_note: str | None = None
+    resolved_by: str | None = None
+    resolved_at: datetime | None = None
+    resolution_note: str | None = None
+    deliveries: list[NotificationDeliveryRead] = Field(default_factory=list)
+
+
+class AlertAcknowledgeRequest(BaseModel):
+    machine_stopped_confirmed: bool = True
+    note: str = Field(default="", max_length=500)
+
+
+class AlertResolveRequest(BaseModel):
+    disposition: Literal[
+        "confirmed_defect", "false_positive", "inconclusive", "escalation_requested"
+    ]
+    note: str = Field(min_length=3, max_length=500)

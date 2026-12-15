@@ -27,7 +27,12 @@ from forgesight.models import (
     UserAccount,
     UserRoleAssignment,
 )
-from forgesight.rbac import ROLE_PERMISSIONS, ensure_tenant_and_rbac, permissions_for_roles
+from forgesight.rbac import (
+    ROLE_ALIASES,
+    ROLE_PERMISSIONS,
+    ensure_tenant_and_rbac,
+    permissions_for_roles,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +49,11 @@ _KEYCLOAK_BUILTIN_IGNORED_ROLES: frozenset[str] = frozenset(
         "offline_access",
         "uma_authorization",
         "default-roles-forgesight",
+        "default-roles-forgesight-prod",
         "default-roles-master",
     }
 )
-_KEYCLOAK_ROLE_ALIASES: dict[str, str] = {
-    "platform-admin": "platform_super_admin",
-}
+_KEYCLOAK_ROLE_ALIASES: dict[str, str] = dict(ROLE_ALIASES)
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,8 @@ class VerifiedOIDCClaims:
     roles: tuple[str, ...]
     jti: str | None
     expires_at: datetime
+    plant_id: str | None = None
+    zone_ids: tuple[str, ...] = ()
 
 
 class JWKSCache:
@@ -259,6 +265,18 @@ def verify_oidc_jwt(
     )
     raw_jti = decoded.get("jti")
     jti = str(raw_jti) if isinstance(raw_jti, str) and raw_jti else None
+    raw_plant = decoded.get("plant_id")
+    plant_id = (
+        str(raw_plant).strip()
+        if isinstance(raw_plant, str) and raw_plant.strip()
+        else None
+    )
+    raw_zones = decoded.get("zone_ids")
+    zone_ids: tuple[str, ...] = (
+        tuple(str(z).strip() for z in raw_zones if isinstance(z, str) and z.strip())
+        if isinstance(raw_zones, list)
+        else ()
+    )
     exp_ts = int(decoded["exp"])
 
     return VerifiedOIDCClaims(
@@ -271,6 +289,8 @@ def verify_oidc_jwt(
         roles=roles,
         jti=jti,
         expires_at=datetime.fromtimestamp(exp_ts, UTC),
+        plant_id=plant_id,
+        zone_ids=zone_ids,
     )
 
 

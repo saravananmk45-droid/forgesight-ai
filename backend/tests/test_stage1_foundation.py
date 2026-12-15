@@ -194,12 +194,17 @@ def test_scrypt_password_hashing_and_user_rbac_and_audit_actor(
     assert verify_password("WrongPass", digest) is False
 
     settings = _migrated_settings(tmp_path, monkeypatch, "tenant-a")
-    _create_user(settings, username="op.alice", password="AlicePassword123!", role_name="operator")
     _create_user(
-        settings, username="admin.bob", password="BobPassword123!", role_name="factory_admin"
+        settings,
+        username="op.alice",
+        password="AlicePassword123!",
+        role_name="machine_operator",
     )
     _create_user(
-        settings, username="auditor.eve", password="EvePassword123!", role_name="auditor"
+        settings, username="admin.bob", password="BobPassword123!", role_name="plant_admin"
+    )
+    _create_user(
+        settings, username="auditor.eve", password="EvePassword123!", role_name="compliance_auditor"
     )
 
     with TestClient(create_app(settings)) as client:
@@ -212,7 +217,7 @@ def test_scrypt_password_hashing_and_user_rbac_and_audit_actor(
         client.headers[CSRF_HEADER_NAME] = client.cookies.get(CSRF_COOKIE_NAME) or ""
         session_info = client.get("/api/v1/auth/session").json()
         assert session_info["actor"] == "admin.bob"
-        assert "factory_admin" in session_info["roles"]
+        assert "plant_admin" in session_info["roles"]
 
         plant = client.post(
             "/api/v1/assets",
@@ -285,7 +290,7 @@ def test_login_rate_limiter_blocks_repeated_failures_and_disabled_users(
         settings,
         username="disabled.user",
         password="DisabledPass123!",
-        role_name="operator",
+        role_name="machine_operator",
         status="disabled",
     )
     with TestClient(create_app(settings)) as client:

@@ -44,7 +44,21 @@ class Settings(BaseSettings):
     keycloak_jwks_cache_ttl_seconds: int = Field(default=300, ge=10, le=86400)
     auth_rate_limit_max_attempts: int = Field(default=10, ge=1, le=1000)
     auth_rate_limit_window_seconds: int = Field(default=300, ge=10, le=3600)
-    max_image_bytes: int = Field(default=10_485_760, gt=0, le=52_428_800)
+    max_image_bytes: int = Field(default=20_971_520, gt=0, le=52_428_800)
+    max_video_bytes: int = Field(default=262_144_000, gt=0, le=524_288_000)
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_mode: Literal["live", "mock"] = "mock"
+    gemini_timeout_seconds: int = Field(default=15, ge=2, le=120)
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    alert_cooldown_seconds: int = Field(default=60, ge=5, le=3600)
+    alert_ack_timeout_seconds: int = Field(default=30, ge=5, le=600)
+    smtp_host: str = ""
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_user: str = ""
+    smtp_password: SecretStr | None = None
+    smtp_from: str = "alerts@forgesight.local"
+    smtp_use_tls: bool = False
     allowed_origins: str = "http://localhost:5173"
 
     @field_validator("app_api_key")

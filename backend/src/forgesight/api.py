@@ -19,18 +19,23 @@ from forgesight.ml.baseline import BaselineModel
 from forgesight.models import (
     AdaptiveInspectionPlan,
     AIModel,
+    AlertEvent,
     Approval,
     Asset,
     AuditEvent,
+    CameraStream,
     Component,
     Dataset,
     DatasetVersion,
     ExternalIdentity,
+    GeminiAnalysis,
     Inspection,
     InvestigationPacket,
     MaintenanceRecord,
+    MediaArtifact,
     ModelVersion,
     Notification,
+    NotificationDelivery,
     Permission,
     Prediction,
     ProcessFingerprint,
@@ -50,15 +55,18 @@ from forgesight.models import (
     UserRoleAssignment,
     Workflow,
     WorkflowExecution,
+    ZoneTerminal,
 )
 from forgesight.oidc import JWKSCache
 from forgesight.routers import (
+    alerts,
     assets,
     auth,
     governance,
     inspections,
     intelligence,
     measurements,
+    streams,
     workflows,
 )
 from forgesight.security import CSRF_COOKIE_NAME, LoginRateLimiter
@@ -67,18 +75,23 @@ from forgesight.security import CSRF_COOKIE_NAME, LoginRateLimiter
 REGISTERED_MODELS: tuple[type[Base], ...] = (
     AdaptiveInspectionPlan,
     AIModel,
+    AlertEvent,
     Approval,
     Asset,
     AuditEvent,
+    CameraStream,
     Component,
     Dataset,
     DatasetVersion,
     ExternalIdentity,
+    GeminiAnalysis,
     Inspection,
     InvestigationPacket,
     MaintenanceRecord,
+    MediaArtifact,
     ModelVersion,
     Notification,
+    NotificationDelivery,
     Permission,
     Prediction,
     ProcessFingerprint,
@@ -98,6 +111,7 @@ REGISTERED_MODELS: tuple[type[Base], ...] = (
     UserRoleAssignment,
     Workflow,
     WorkflowExecution,
+    ZoneTerminal,
 )
 
 logger = logging.getLogger(__name__)
@@ -142,13 +156,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=app.state.settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "X-ForgeSight-CSRF", "Authorization"],
     )
 
     api_router = APIRouter(prefix="/api/v1")
     api_router.include_router(auth.router)
     api_router.include_router(assets.router)
+    api_router.include_router(streams.router)
+    api_router.include_router(alerts.router)
     api_router.include_router(measurements.router)
     api_router.include_router(inspections.router)
     api_router.include_router(governance.router)
@@ -179,6 +195,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "403": "Local login is disabled when AUTH_MODE=keycloak",
                 "429": "Too many failed authentication attempts",
                 "503": "Authentication state could not be persisted",
+            },
+            ("/api/v1/auth/register", "post"): {
+                "409": "Employee ID or work email already exists",
             },
             ("/api/v1/auth/oidc/session", "post"): {
                 "401": "Bearer token is missing, invalid, expired, or revoked",
@@ -339,6 +358,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
             ("/api/v1/intelligence/simulations", "post"): {
                 "404": "Registered asset was not found",
+            },
+            ("/api/v1/terminals", "post"): {
+                "404": "Target zone asset was not found",
+                "409": "Terminal code already exists in tenant",
+            },
+            ("/api/v1/terminals/{terminal_id}/test-pa", "post"): {
+                "404": "Zone terminal was not found",
+            },
+            ("/api/v1/streams", "post"): {
+                "404": "Target machine asset was not found",
+            },
+            ("/api/v1/streams/{stream_id}", "patch"): {
+                "404": "Camera stream was not found",
+            },
+            ("/api/v1/streams/{stream_id}/probe", "post"): {
+                "404": "Camera stream was not found",
+            },
+            ("/api/v1/streams/{stream_id}/preview", "get"): {
+                "404": "Camera stream was not found",
+            },
+            ("/api/v1/streams/{stream_id}/simulate-detection", "post"): {
+                "404": "Camera stream or machine asset was not found",
+            },
+            ("/api/v1/inspections/videos", "post"): {
+                "404": "Registered asset was not found",
+                "413": "Video is empty or exceeds the configured size limit",
+                "415": "Unsupported video format or container",
+            },
+            ("/api/v1/inspections/{inspection_id}/artifacts", "get"): {
+                "404": "Inspection was not found",
+            },
+            ("/api/v1/inspections/{inspection_id}/artifacts/{artifact_id}", "get"): {
+                "404": "Artifact or stored bytes were not found",
+            },
+            ("/api/v1/inspections/{inspection_id}/gemini-analysis", "get"): {
+                "404": "Gemini analysis was not found for inspection",
+            },
+            ("/api/v1/alerts/{alert_id}/acknowledge", "post"): {
+                "404": "Alert event was not found",
+                "409": "Alert is already resolved",
+            },
+            ("/api/v1/alerts/{alert_id}/resolve", "post"): {
+                "404": "Alert event was not found",
+                "409": "Alert is already resolved",
             },
         }
         paths = schema.get("paths", {})
