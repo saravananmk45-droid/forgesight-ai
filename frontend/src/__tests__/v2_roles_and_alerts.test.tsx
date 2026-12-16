@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { OtpCodeInput } from '../components/auth/OtpCodeInput'
 import { GeminiReasoningCard } from '../components/GeminiReasoningCard'
+import { UserProfileDrawer } from '../components/ui'
+import { UploadPanel } from '../components/UploadPanel'
 import { ZoneEmergencyOverlay } from '../components/ZoneEmergencyOverlay'
 import { ComplianceAuditorPage } from '../pages/ComplianceAuditorPage'
 import { CreateRoleUserPage } from '../pages/CreateRoleUserPage'
@@ -291,5 +293,78 @@ describe('ForgeSight AI v2.1 Enterprise OTP, Welcome Onboarding & Super Admin Pr
     chainSpy.mockRestore()
     slaSpy.mockRestore()
     auditSpy.mockRestore()
+  })
+
+  it('persists profile edits via UserProfileDrawer and validates image uploads in UploadPanel', async () => {
+    const updateSpy = vi.spyOn(api, 'updateMyProfile').mockResolvedValue({
+      status: 'updated',
+      profile_completed: true,
+      redirect_to: '/quality/workbench',
+    })
+    const onSaved = vi.fn().mockResolvedValue(undefined)
+    const onNotice = vi.fn()
+    const onClose = vi.fn()
+
+    render(
+      <UserProfileDrawer
+        open={true}
+        session={{
+          status: 'authenticated',
+          actor: 'qe@forgesight.local',
+          email: 'qe@forgesight.local',
+          full_name: 'Priya QE',
+          employee_id: 'FS-QE-10',
+          plant_id: 'PLANT-01',
+          shift: 'day_a',
+          roles: ['quality_engineer'],
+          permissions: ['inspections:read', 'reviews:write'],
+          tenant_id: 'local-development',
+          zone_ids: ['ZONE-STAMP-01'],
+          profile_completed: true,
+        }}
+        onClose={onClose}
+        onProfileSaved={onSaved}
+        onNotice={onNotice}
+        onError={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('Quality Engineer')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Assigned Plant ID/i), { target: { value: 'PLANT-02' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }))
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    expect(onNotice).toHaveBeenCalled()
+    updateSpy.mockRestore()
+
+    cleanup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(
+      <UploadPanel
+        assets={[
+          {
+            id: 'a-1',
+            external_id: 'PRESS-01',
+            name: 'Stamping Press 01',
+            asset_type: 'machine',
+            created_at: '2026-12-15T10:00:00Z',
+          },
+        ]}
+        busy={false}
+        onSubmit={onSubmit}
+      />,
+    )
+
+    const fileInput = screen.getByLabelText(/Choose an image/i) as HTMLInputElement
+    const invalidFile = new File(['hello'], 'bad.txt', { type: 'text/plain' })
+    fireEvent.change(fileInput, { target: { files: [invalidFile] } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. CAM-01-00042'), { target: { value: 'OBS-1' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. PART-A'), { target: { value: 'PART-A' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. LOT-2026-010'), { target: { value: 'LOT-1' } })
+    fireEvent.click(screen.getByRole('button', { name: /Submit for review/i }))
+
+    expect(await screen.findByText(/Supported image formats are JPEG, PNG, WebP, and BMP/i)).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })

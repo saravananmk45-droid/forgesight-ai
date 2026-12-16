@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Camera, Film, Play, Radio, ShieldAlert, UploadCloud } from 'lucide-react'
 import { api } from '../api'
 import { GeminiReasoningCard } from '../components/GeminiReasoningCard'
+import { FilterBar } from '../components/ui'
 import type {
   AlertEventRecord,
   Asset,
@@ -37,11 +38,29 @@ export function OperatorHmiPage({
   const [productCode, setProductCode] = useState('STAMP-BODY-A')
   const [batchId, setBatchId] = useState('SHIFT-A-01')
   const [file, setFile] = useState<File | null>(null)
+  const [streamSearch, setStreamSearch] = useState('')
+  const [protocolFilter, setProtocolFilter] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
   const machines = assets.filter(a => a.asset_type === 'machine' || a.asset_type === 'workstation')
+
+  const filteredStreams = useMemo(() => {
+    const q = streamSearch.trim().toLowerCase()
+    return streams.filter(s => {
+      if (protocolFilter && s.protocol !== protocolFilter) return false
+      if (
+        q &&
+        !`${s.name} ${s.machine_external_id} ${s.zone_external_id || ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [protocolFilter, streamSearch, streams])
 
   const loadData = useCallback(async () => {
     try {
@@ -107,9 +126,33 @@ export function OperatorHmiPage({
   async function handleUpload(event: FormEvent) {
     event.preventDefault()
     if (!file || !assetExtId) return
-    setBusy(true)
     setError('')
     setNotice('')
+    const lowerName = file.name.toLowerCase()
+    if (file.size === 0) {
+      setError('Uploaded media file cannot be empty.')
+      return
+    }
+    if (uploadKind === 'video') {
+      if (file.size > 250 * 1024 * 1024) {
+        setError('Video exceeds the 250 MiB upload limit.')
+        return
+      }
+      if (!/\.(mp4|mov|avi|webm)$/.test(lowerName)) {
+        setError('Supported video formats are MP4, MOV, AVI, and WebM.')
+        return
+      }
+    } else {
+      if (file.size > 20 * 1024 * 1024) {
+        setError('Image exceeds the 20 MiB upload limit.')
+        return
+      }
+      if (!/\.(jpe?g|png|webp|bmp)$/.test(lowerName)) {
+        setError('Supported image formats are JPEG, PNG, WebP, and BMP.')
+        return
+      }
+    }
+    setBusy(true)
     try {
       const form = new FormData()
       form.append('asset_external_id', assetExtId)
@@ -175,17 +218,43 @@ export function OperatorHmiPage({
             <Camera size={22} />
             <h3>Live Zone Camera Wall</h3>
           </div>
-          <span className="meta-chip">{streams.length} active feed(s)</span>
+          <span className="meta-chip">{filteredStreams.length} active feed(s)</span>
         </div>
 
-        {streams.length === 0 ? (
+        <FilterBar
+          searchValue={streamSearch}
+          onSearchChange={setStreamSearch}
+          searchLabel="Search Streams"
+          searchPlaceholder="Search camera, machine, or zone…"
+          selects={[
+            {
+              id: 'hmi-proto-filter',
+              label: 'Protocol',
+              value: protocolFilter,
+              onChange: setProtocolFilter,
+              options: [
+                { value: '', label: 'All Protocols' },
+                { value: 'mp4_simulator', label: 'MP4 Simulator' },
+                { value: 'webcam', label: 'USB Webcam' },
+                { value: 'rtsp', label: 'RTSP IP Camera' },
+              ],
+            },
+          ]}
+          onReset={() => {
+            setStreamSearch('')
+            setProtocolFilter('')
+          }}
+        />
+
+        {filteredStreams.length === 0 ? (
           <p className="muted">
-            No camera streams registered yet. Ask your Plant Admin to onboard a CameraStream in the Plant
-            Admin Console.
+            {streams.length === 0
+              ? 'No camera streams registered yet. Ask your Plant Admin to onboard a CameraStream in the Plant Admin Console.'
+              : 'No camera feeds matched the active search or protocol filter.'}
           </p>
         ) : (
           <div className="camera-wall-grid">
-            {streams.map(stream => (
+            {filteredStreams.map(stream => (
               <article key={stream.id} className="camera-tile fs-card">
                 <div className="camera-tile-head">
                   <div>
@@ -319,9 +388,19 @@ export function OperatorHmiPage({
                   <button
                     type="button"
                     className="button danger small"
+                    disabled={busy}
                     onClick={async () => {
-                      await api.acknowledgeAlert(a.id, true, 'Operator acknowledged from Zone HMI')
-                      await loadData()
+                      setBusy(true)
+                      setError('')
+                      try {
+                        await api.acknowledgeAlert(a.id, true, 'Operator acknowledged from Zone HMI')
+                        setNotice(`Acknowledged machine stop for ${a.machine_external_id}.`)
+                        await Promise.all([loadData(), onRefreshWorkspace()])
+                      } catch (cause) {
+                        setError(cause instanceof Error ? cause.message : 'Alert acknowledgement failed')
+                      } finally {
+                        setBusy(false)
+                      }
                     }}
                   >
                     Acknowledge Stop

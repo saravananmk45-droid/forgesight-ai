@@ -4,6 +4,8 @@ import { api } from '../api'
 import type { AlertSlaReport, AuditChainVerification, AuditEventRecord } from '../types'
 import { formatDate } from '../utils/format'
 
+const AUDIT_PAGE_SIZE = 50
+
 export function ComplianceAuditorPage({
   onError,
 }: {
@@ -14,6 +16,7 @@ export function ComplianceAuditorPage({
   const [events, setEvents] = useState<AuditEventRecord[]>([])
   const [actionFilter, setActionFilter] = useState('')
   const [actorFilter, setActorFilter] = useState('')
+  const [offset, setOffset] = useState(0)
   const [loading, setLoading] = useState(false)
 
   const loadLedger = useCallback(async () => {
@@ -23,7 +26,8 @@ export function ComplianceAuditorPage({
         api.verifyAuditChain(),
         api.alertSlaReport(),
         api.auditEvents({
-          limit: 120,
+          limit: AUDIT_PAGE_SIZE,
+          offset,
           action: actionFilter.trim() || undefined,
           actor: actorFilter.trim() || undefined,
         }),
@@ -36,7 +40,7 @@ export function ComplianceAuditorPage({
     } finally {
       setLoading(false)
     }
-  }, [actionFilter, actorFilter, onError])
+  }, [actionFilter, actorFilter, offset, onError])
 
   useEffect(() => {
     void loadLedger()
@@ -113,12 +117,18 @@ export function ComplianceAuditorPage({
           <div className="inline-actions">
             <input
               value={actionFilter}
-              onChange={e => setActionFilter(e.target.value)}
+              onChange={e => {
+                setActionFilter(e.target.value)
+                setOffset(0)
+              }}
               placeholder="Filter action (e.g. alert.acknowledge)"
             />
             <input
               value={actorFilter}
-              onChange={e => setActorFilter(e.target.value)}
+              onChange={e => {
+                setActorFilter(e.target.value)
+                setOffset(0)
+              }}
               placeholder="Filter actor (JWT sub / username)"
             />
             <button type="button" className="button outline" onClick={() => void loadLedger()} disabled={loading}>
@@ -154,6 +164,29 @@ export function ComplianceAuditorPage({
               )}
             </tbody>
           </table>
+        </div>
+        <div className="pagination-controls">
+          <span>
+            Page {Math.floor(offset / AUDIT_PAGE_SIZE) + 1} • Showing {events.length} record(s)
+          </span>
+          <div className="inline-actions">
+            <button
+              type="button"
+              className="button outline"
+              disabled={offset === 0 || loading}
+              onClick={() => setOffset(prev => Math.max(0, prev - AUDIT_PAGE_SIZE))}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="button outline"
+              disabled={events.length < AUDIT_PAGE_SIZE || loading}
+              onClick={() => setOffset(prev => prev + AUDIT_PAGE_SIZE)}
+            >
+              Next
+            </button>
+          </div>
         </div>
       </div>
     </section>

@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     keycloak_backend_client_id: str = "forgesight-backend"
     keycloak_client_secret: SecretStr | None = None
     keycloak_admin_base_url: str = ""
-    keycloak_realm: str = "forgesight-prod"
+    keycloak_realm: str = ""
     keycloak_admin_username: str = "admin"
     keycloak_admin_password: SecretStr | None = None
     keycloak_smtp_host: str = ""

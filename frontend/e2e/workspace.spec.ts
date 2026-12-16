@@ -24,27 +24,28 @@ async function authenticateE2ESession(page: Page) {
   const res = await page.request.post('/api/v1/auth/login', { data: { api_key: apiKey } })
   expect(res.ok()).toBe(true)
   await page.reload()
+  const skipBtn = page.getByRole('button', { name: /Skip for Now/i })
+  await skipBtn.waitFor({ state: 'visible', timeout: 10000 })
+  await skipBtn.click()
+  await page.getByRole('button', { name: /^Overview$/i }).click()
 }
 
-test('application entry opens /admin Sign In without SSO or API key and serves public How to Sign In help', async ({ page }) => {
+test('application entry opens /login Sign In cleanly without SSO, API key, or hardcoded emails', async ({ page }) => {
   await page.goto('/')
-  await expect(page).toHaveURL(/\/admin$/)
+  await expect(page).toHaveURL(/\/login$/)
   await expect(page.getByRole('heading', { name: 'Sign in to ForgeSight AI' })).toBeVisible()
-  await expect(page.getByLabel('Email Address')).toBeVisible()
-  await expect(page.getByLabel('Password')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
+  await expect(page.getByPlaceholder('Enter your email address')).toBeVisible()
+  await expect(page.getByPlaceholder('Enter your password')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Verify Credentials & Send OTP/i })).toBeVisible()
   await expect(page.getByRole('button', { name: /Sign in with Keycloak/i })).toHaveCount(0)
   await expect(page.getByLabel(/Workspace API key/i)).toHaveCount(0)
+  await expect(page.getByText('saravananmk010@gmail.com')).toHaveCount(0)
   await expectAccessible(page)
 
-  await page.getByLabel('Email Address').fill('operator@plant.local')
-  await page.getByLabel('Password').fill('Password123!')
-  await page.getByRole('button', { name: 'Sign In' }).click()
-  await expect(page.getByRole('alert')).toContainText('Keycloak Email OTP authentication is disabled in local auth mode')
-
-  await page.getByRole('button', { name: 'How to Sign In?' }).click()
-  await expect(page).toHaveURL(/\/help\/sign-in$/)
-  await expect(page.getByRole('heading', { name: 'How to Sign In to ForgeSight AI' })).toBeVisible()
+  await page.getByPlaceholder('Enter your email address').fill('unknown.operator@plant.local')
+  await page.getByPlaceholder('Enter your password').fill('WrongPassword123!')
+  await page.getByRole('button', { name: /Verify Credentials & Send OTP/i }).click()
+  await expect(page.getByRole('alert')).toContainText('Invalid email or password')
   await expectAccessible(page)
 })
 
@@ -225,7 +226,7 @@ test('keeps the sign-in and workspace usable at a narrow mobile viewport', async
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expectAccessible(page)
-  await expect(page.getByLabel('Registered email')).toBeVisible()
+  await expect(page.getByPlaceholder('Enter your email address')).toBeVisible()
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390)
 
   await authenticateE2ESession(page)
@@ -280,7 +281,7 @@ test('navigates Stage 3 governance, workflows, reports, and user admin views wit
   await expect(page.getByRole('heading', { name: 'Reports & Audit Trail' })).toBeVisible()
   await expectAccessible(page)
 
-  await page.getByRole('button', { name: /Administration/ }).click()
-  await expect(page.getByRole('heading', { name: 'Administration' })).toBeVisible()
+  await page.getByRole('button', { name: /Workspace Users/ }).click()
+  await expect(page.getByRole('heading', { name: /Workspace Users/i })).toBeVisible()
   await expectAccessible(page)
 })

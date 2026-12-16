@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Camera, Factory, Volume2 } from 'lucide-react'
 import { api } from '../api'
+import { FilterBar } from '../components/ui'
 import type { Asset, CameraStreamRecord, ZoneTerminalRecord } from '../types'
 
 export function PlantAdminPage({
@@ -28,6 +29,9 @@ export function PlantAdminPage({
   const [qeEmails, setQeEmails] = useState('qe@forgesight.local')
   const [maintEmails, setMaintEmails] = useState('maint@forgesight.local')
 
+  const [streamSearch, setStreamSearch] = useState('')
+  const [streamStatusFilter, setStreamStatusFilter] = useState('')
+  const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
@@ -107,6 +111,16 @@ export function PlantAdminPage({
 
   const zones = assets.filter(a => a.asset_type === 'zone')
   const machines = assets.filter(a => a.asset_type === 'machine' || a.asset_type === 'workstation')
+  const filteredStreams = useMemo(() => {
+    const q = streamSearch.trim().toLowerCase()
+    return streams.filter(s => {
+      if (streamStatusFilter && s.status !== streamStatusFilter) return false
+      if (q && !`${s.name} ${s.machine_external_id} ${s.protocol}`.toLowerCase().includes(q)) {
+        return false
+      }
+      return true
+    })
+  }, [streamSearch, streamStatusFilter, streams])
 
   return (
     <section className="workspace-stack">
@@ -226,8 +240,32 @@ export function PlantAdminPage({
 
       <div className="split-grid-2">
         <div className="fs-card">
-          <h3>Registered Camera Streams ({streams.length})</h3>
-          {streams.map(s => (
+          <h3>Registered Camera Streams ({filteredStreams.length})</h3>
+          <FilterBar
+            searchValue={streamSearch}
+            onSearchChange={setStreamSearch}
+            searchLabel="Filter Streams"
+            searchPlaceholder="Search stream or machine…"
+            selects={[
+              {
+                id: 'pa-stream-status',
+                label: 'Status',
+                value: streamStatusFilter,
+                onChange: setStreamStatusFilter,
+                options: [
+                  { value: '', label: 'All Statuses' },
+                  { value: 'live', label: 'Live' },
+                  { value: 'paused', label: 'Paused' },
+                  { value: 'degraded', label: 'Degraded' },
+                ],
+              },
+            ]}
+            onReset={() => {
+              setStreamSearch('')
+              setStreamStatusFilter('')
+            }}
+          />
+          {filteredStreams.map(s => (
             <div key={s.id} className="alert-row-card">
               <div>
                 <strong>
@@ -237,17 +275,51 @@ export function PlantAdminPage({
                   {s.protocol} • {s.stream_uri_redacted} • {s.status}
                 </div>
               </div>
-              <button
-                type="button"
-                className="button secondary small"
-                onClick={async () => {
-                  await api.probeStream(s.id)
-                  setNotice(`Stream ${s.name} probe OK.`)
-                  await loadConfig()
-                }}
-              >
-                Probe Stream
-              </button>
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true)
+                    setError('')
+                    setNotice('')
+                    try {
+                      const nextStatus = s.status === 'paused' ? 'live' : 'paused'
+                      await api.updateStream(s.id, { status: nextStatus })
+                      setNotice(`Stream ${s.name} marked ${nextStatus}.`)
+                      await loadConfig()
+                    } catch (cause) {
+                      setError(cause instanceof Error ? cause.message : 'Stream status update failed')
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  {s.status === 'paused' ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true)
+                    setError('')
+                    setNotice('')
+                    try {
+                      await api.probeStream(s.id)
+                      setNotice(`Stream ${s.name} probe OK.`)
+                      await loadConfig()
+                    } catch (cause) {
+                      setError(cause instanceof Error ? cause.message : 'Stream probe failed')
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  Probe Stream
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -266,10 +338,20 @@ export function PlantAdminPage({
               </div>
               <button
                 type="button"
-                className="button secondary small"
+                className="button secondary"
+                disabled={busy}
                 onClick={async () => {
-                  await api.testTerminalPa(t.id)
-                  setNotice(`Dispatched PA verification chime to ${t.zone_external_id}.`)
+                  setBusy(true)
+                  setError('')
+                  setNotice('')
+                  try {
+                    await api.testTerminalPa(t.id)
+                    setNotice(`Dispatched PA verification chime to ${t.zone_external_id}.`)
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : 'PA terminal test failed')
+                  } finally {
+                    setBusy(false)
+                  }
                 }}
               >
                 Test PA Chime

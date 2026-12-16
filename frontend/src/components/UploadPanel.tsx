@@ -29,6 +29,16 @@ export function UploadPanel({
       setFormError('Choose an image file to continue.')
       return
     }
+    const maxBytes = 20 * 1024 * 1024
+    const lowerName = file.name.toLowerCase()
+    if (file.size === 0 || file.size > maxBytes) {
+      setFormError('Image must be non-empty and at most 20 MiB.')
+      return
+    }
+    if (!/\.(jpe?g|png|webp|bmp)$/.test(lowerName)) {
+      setFormError('Supported image formats are JPEG, PNG, WebP, and BMP.')
+      return
+    }
     if (!assetId) {
       setFormError('Register a workstation before uploading inspection evidence.')
       return
@@ -50,7 +60,7 @@ export function UploadPanel({
         </div>
         <div>
           <h2>Submit inspection evidence</h2>
-          <p>Upload one image with its production context. Maximum size: 10 MB.</p>
+          <p>Upload one image with its production context. Maximum size: 20 MiB.</p>
         </div>
         <span className="advisory-chip">
           <ShieldCheck size={14} />
@@ -121,8 +131,8 @@ export function UploadPanel({
           <strong>{file ? file.name : 'Choose an image or drop it here'}</strong>
           <small>
             {file
-              ? `${(file.size / 1024 / 1024).toFixed(2)} MB · ${file.type || 'image'}`
-              : 'JPEG, PNG, WebP or BMP · up to 10 MB'}
+              ? `${(file.size / 1024 / 1024).toFixed(2)} MiB · ${file.type || 'image'}`
+              : 'JPEG, PNG, WebP or BMP · up to 20 MiB'}
           </small>
         </span>
         <span className="browse-button">Browse files</span>

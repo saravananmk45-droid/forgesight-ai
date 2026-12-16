@@ -347,12 +347,15 @@ def list_audit_events(
     session: SessionDep,
     principal: AuditReadDep,
     limit: int = 100,
+    offset: int = 0,
     action: str | None = Query(default=None, min_length=1, max_length=100),
     actor: str | None = Query(default=None, min_length=1, max_length=200),
     target_id: str | None = Query(default=None, min_length=1, max_length=100),
 ) -> list[dict[str, object]]:
     if not 1 <= limit <= 500:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+    if offset < 0:
+        raise HTTPException(status_code=422, detail="offset must be non-negative")
     tenant_id = principal.tenant_id
     query = select(AuditEvent).where(AuditEvent.tenant_id == tenant_id)
     if action is not None:
@@ -361,7 +364,7 @@ def list_audit_events(
         query = query.where(AuditEvent.actor == actor)
     if target_id is not None:
         query = query.where(AuditEvent.target_id == target_id)
-    rows = session.scalars(query.order_by(AuditEvent.created_at.desc()).limit(limit))
+    rows = session.scalars(query.order_by(AuditEvent.created_at.desc()).offset(offset).limit(limit))
     return [
         {
             "id": row.id,
@@ -409,6 +412,7 @@ def inspection_report(
     status_rows = session.execute(
         select(Inspection.status, func.count()).where(*insp_filters).group_by(Inspection.status)
     ).all()
+    # pyrefly: ignore[unnecessary-type-conversion]
     by_status = {row_status: int(count) for row_status, count in status_rows}
     total_inspections = sum(by_status.values())
 
@@ -425,6 +429,7 @@ def inspection_report(
         .where(*review_filters)
         .group_by(Review.disposition)
     ).all()
+    # pyrefly: ignore[unnecessary-type-conversion]
     reviews_by_disposition = {disp: int(count) for disp, count in review_rows}
     total_reviews = sum(reviews_by_disposition.values())
 
@@ -477,6 +482,8 @@ def inspection_report(
         by_status=by_status,
         total_reviews=total_reviews,
         reviews_by_disposition=reviews_by_disposition,
+        # pyrefly: ignore[unnecessary-type-conversion]
         unresolved_inspections=int(unresolved_inspections),
+        # pyrefly: ignore[unnecessary-type-conversion]
         open_investigations=int(open_investigations),
     )

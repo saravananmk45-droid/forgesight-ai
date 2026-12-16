@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowUpRight, Check, FileImage, Search } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, Check, FileImage, Search } from 'lucide-react'
 import type { Inspection } from '../types'
 import { formatDate, statusLabel } from '../utils/format'
 
@@ -90,7 +90,15 @@ export function InspectionTable({
   compact?: boolean
   error?: string
 }) {
-  if (!rows.length && error) return null
+  if (!rows.length && error) {
+    return (
+      <EmptyState
+        title="Inspection records unavailable"
+        text={error}
+        icon={<AlertCircle size={20} />}
+      />
+    )
+  }
   if (!rows.length) {
     return (
       <EmptyState

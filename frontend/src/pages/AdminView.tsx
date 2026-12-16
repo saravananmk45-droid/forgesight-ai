@@ -334,7 +334,7 @@ export function AdminView({
                   </div>
                   <div className="overview-grid">
                     <div>
-                      <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>Assigned Accounts & Roles</h3>
+                      <h3 style={{ margin: '0 0 8px', fontSize: 'var(--text-base)' }}>Assigned Accounts &amp; Roles</h3>
                       {selectedTenant.users.length === 0 ? (
                         <p className="muted">No synced users in this tenant yet.</p>
                       ) : (
@@ -352,7 +352,7 @@ export function AdminView({
                       )}
                     </div>
                     <div>
-                      <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>Inspection & Review Breakdown</h3>
+                      <h3 style={{ margin: '0 0 8px', fontSize: 'var(--text-base)' }}>Inspection &amp; Review Breakdown</h3>
                       {Object.entries(selectedTenant.by_inspection_status).map(([st, count]) => (
                         <div className="detail-value" key={`td-st-${st}`}>
                           <span>{statusLabel(st)}</span>

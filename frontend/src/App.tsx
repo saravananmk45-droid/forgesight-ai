@@ -6,7 +6,6 @@ import {
   Bell,
   Boxes,
   BrainCircuit,
-  Check,
   ChevronDown,
   Factory,
   FileBarChart2,
@@ -25,7 +24,6 @@ import {
   UserPlus,
   Users,
   Wrench,
-  X,
 } from 'lucide-react'
 import { api, setUnauthorizedHandler } from './api'
 import { completeKeycloakCallback } from './auth/keycloakAuth'
@@ -33,6 +31,7 @@ import { InspectionTable } from './components/Common'
 import { InspectionDetail } from './components/InspectionDetail'
 import { Overview } from './components/Overview'
 import { UploadPanel } from './components/UploadPanel'
+import { ToastBanner, UserProfileDrawer } from './components/ui'
 import { ZoneEmergencyOverlay } from './components/ZoneEmergencyOverlay'
 import { useZoneAlerts } from './hooks/useZoneAlerts'
 import { AdminView } from './pages/AdminView'
@@ -277,6 +276,7 @@ export default function App() {
   const [listError, setListError] = useState('')
   const [listRevision, setListRevision] = useState(0)
   const [localOverlay, setLocalOverlay] = useState<ZoneWsAlertPayload | null>(null)
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false)
   const outageObserved = useRef(false)
   const processContextRequest = useRef(0)
 
@@ -662,6 +662,19 @@ export default function App() {
     } finally {
       if (requestId === processContextRequest.current) setMeasurementsLoading(false)
     }
+  }
+
+  async function refreshSessionProfile() {
+    const session = await api.session()
+    const sessionRoles = session.roles ?? []
+    const sessionPerms = session.permissions ?? []
+    setSessionData(session)
+    setActor(session.actor)
+    setTenantId(session.tenant_id)
+    setPlantId(session.plant_id || 'PLANT-01')
+    setZoneIds(session.zone_ids || [])
+    setRoles(sessionRoles)
+    setPermissions(sessionPerms)
   }
 
   async function applySession(forceWelcome = false) {
@@ -1229,11 +1242,21 @@ export default function App() {
           </div>
         </div>
         <div className="profile-row">
-          <div className="profile-avatar">{actorInitials || '—'}</div>
-          <div className="profile-copy">
-            <strong>{actorLabel || 'Authenticated user'}</strong>
-            <span>{canonicalRoles[0] || 'signed-in'}</span>
-          </div>
+          <button
+            type="button"
+            className="fs-avatar-button"
+            title="View or edit user profile"
+            style={{ flex: 1, justifyContent: 'flex-start', border: '1px solid #334155', background: 'rgba(15,23,42,0.45)', color: '#f8fafc' }}
+            onClick={() => setProfileDrawerOpen(true)}
+          >
+            <span className="fs-avatar-circle" aria-hidden="true">{actorInitials || '—'}</span>
+            <span style={{ display: 'grid', textAlign: 'left' }}>
+              <strong>{actorLabel || 'Authenticated user'}</strong>
+              <span style={{ fontSize: 'var(--text-meta)', color: '#cbd5e1' }}>
+                {canonicalRoles[0] || 'signed-in'}
+              </span>
+            </span>
+          </button>
           <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={handleLogout}>
             <LogOut size={17} />
           </button>
@@ -1264,28 +1287,20 @@ export default function App() {
             >
               <ArrowDownToLine size={17} />
             </button>
-            <div className="top-avatar">{actorInitials || '—'}</div>
+            <button
+              type="button"
+              className="fs-avatar-button"
+              title="View or edit user profile"
+              onClick={() => setProfileDrawerOpen(true)}
+            >
+              <span className="fs-avatar-circle" aria-hidden="true">{actorInitials || '—'}</span>
+              <span>{actorLabel || 'Profile'}</span>
+            </button>
           </div>
         </header>
         <div className="page-content">
-          {error && (
-            <div className="toast error-toast" role="alert">
-              <AlertCircle size={17} />
-              {error}
-              <button onClick={() => setError('')} aria-label="Dismiss">
-                <X size={16} />
-              </button>
-            </div>
-          )}
-          {notice && (
-            <div className="toast success-toast" role="status">
-              <Check size={17} />
-              {notice}
-              <button onClick={() => setNotice('')} aria-label="Dismiss">
-                <X size={16} />
-              </button>
-            </div>
-          )}
+          <ToastBanner tone="error" message={error} onDismiss={() => setError('')} />
+          <ToastBanner tone="success" message={notice} onDismiss={() => setNotice('')} />
           {!hasRoutePermission ? (
             <section className="surface" style={{ maxWidth: 600 }}>
               <div className="form-icon">
@@ -1568,6 +1583,14 @@ export default function App() {
             <ShieldCheck size={14} /> Advisory mode · Human-in-the-loop safety boundary (ADR-0002)
           </span>
         </footer>
+        <UserProfileDrawer
+          open={profileDrawerOpen}
+          session={sessionData}
+          onClose={() => setProfileDrawerOpen(false)}
+          onProfileSaved={refreshSessionProfile}
+          onNotice={setNotice}
+          onError={setError}
+        />
       </main>
     </div>
   )

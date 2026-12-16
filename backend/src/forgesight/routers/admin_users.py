@@ -22,6 +22,22 @@ from forgesight.services.keycloak_admin import provision_keycloak_user
 router = APIRouter()
 
 
+_ROLE_DISPLAY_PRIORITY: dict[str, int] = {
+    "platform_super_admin": 0,
+    "plant_admin": 1,
+    "quality_engineer": 2,
+    "machine_operator": 3,
+    "maintenance_engineer": 4,
+    "ml_engineer": 5,
+    "compliance_auditor": 6,
+}
+
+
+def _ordered_user_roles(user: UserAccount) -> list[str]:
+    unique_roles = {assignment.role.name for assignment in user.role_assignments}
+    return sorted(unique_roles, key=lambda name: (_ROLE_DISPLAY_PRIORITY.get(name, 99), name))
+
+
 def parse_zone_ids(zone_ids_json: str | None) -> list[str]:
     """Decode a persisted JSON zone array into a clean list of zone strings."""
     try:
@@ -32,9 +48,11 @@ def parse_zone_ids(zone_ids_json: str | None) -> list[str]:
         return []
 
 
-def serialize_user_read(user: UserAccount) -> UserRead:
+def serialize_user_read(
+    user: UserAccount, *, keycloak_sync_detail: str | None = None
+) -> UserRead:
     """Serialize a `UserAccount` ORM instance and its loaded roles into `UserRead`."""
-    roles = sorted({assignment.role.name for assignment in user.role_assignments})
+    roles = _ordered_user_roles(user)
     zones = parse_zone_ids(user.zone_ids_json)
     return UserRead(
         id=user.id,
@@ -55,6 +73,7 @@ def serialize_user_read(user: UserAccount) -> UserRead:
         profile_completed=user.profile_completed,
         keycloak_user_id=user.keycloak_user_id,
         keycloak_sync_status=user.keycloak_sync_status,
+        keycloak_sync_detail=keycloak_sync_detail,
     )
 
 
@@ -203,7 +222,7 @@ def admin_provision_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Provisioned user could not be loaded",
         )
-    return serialize_user_read(stored)
+    return serialize_user_read(stored, keycloak_sync_detail=sync_result.detail)
 
 
 @router.post("/admin/users/{user_id}/sync-keycloak", response_model=UserRead)
@@ -218,8 +237,8 @@ def admin_resync_user_keycloak(
     user = fetch_user_with_roles(session, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    roles = sorted({a.role.name for a in user.role_assignments})
-    primary_role = roles[0] if roles else "machine_operator"
+    roles = _ordered_user_roles(user)
+    primary_role = normalize_role_name(roles[0]) if roles else "machine_operator"
     zones = parse_zone_ids(user.zone_ids_json)
 
     sync_result = provision_keycloak_user(
@@ -248,4 +267,4 @@ def admin_resync_user_keycloak(
     refreshed = fetch_user_with_roles(session, user.id)
     if refreshed is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return serialize_user_read(refreshed)
+    return serialize_user_read(refreshed, keycloak_sync_detail=sync_result.detail)

@@ -67,6 +67,7 @@ class UserRead(BaseModel):
     profile_completed: bool = False
     keycloak_user_id: str | None = None
     keycloak_sync_status: str = "pending"
+    keycloak_sync_detail: str | None = None
 
 
 class AssetCreate(BaseModel):

@@ -41,6 +41,7 @@ export type UserAccountRecord = {
   profile_completed?: boolean
   keycloak_user_id?: string | null
   keycloak_sync_status?: 'synced' | 'pending' | 'failed' | string
+  keycloak_sync_detail?: string | null
 }
 
 export type TenantRecord = {

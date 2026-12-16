@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Mail, ShieldCheck } from 'lucide-react'
 import { api } from '../api'
 import { GeminiReasoningCard } from '../components/GeminiReasoningCard'
+import { FilterBar } from '../components/ui'
 import type { AlertEventRecord, GeminiAnalysisRecord, Inspection } from '../types'
 import { formatDate } from '../utils/format'
 
@@ -21,9 +22,29 @@ export function QualityWorkbenchPage({
     'confirmed_defect' | 'false_positive' | 'inconclusive' | 'escalation_requested'
   >('confirmed_defect')
   const [note, setNote] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [severityFilter, setSeverityFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+
+  const filteredAlerts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return alerts.filter(item => {
+      if (severityFilter && item.severity !== severityFilter) return false
+      if (statusFilter && item.status !== statusFilter) return false
+      if (
+        q &&
+        !`${item.machine_external_id} ${item.defect_category} ${item.zone_external_id || ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [alerts, searchQuery, severityFilter, statusFilter])
 
   const loadAlerts = useCallback(async () => {
     try {
@@ -100,12 +121,49 @@ export function QualityWorkbenchPage({
 
       <div className="split-grid-2">
         <div className="fs-card">
-          <h3>Alert &amp; Containment Queue ({alerts.length})</h3>
-          {alerts.length === 0 ? (
-            <p className="muted">No safety or quality alerts logged yet.</p>
+          <h3>Alert &amp; Containment Queue ({filteredAlerts.length})</h3>
+          <FilterBar
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchLabel="Search Alerts"
+            searchPlaceholder="Search machine or defect…"
+            selects={[
+              {
+                id: 'qw-sev',
+                label: 'Severity',
+                value: severityFilter,
+                onChange: setSeverityFilter,
+                options: [
+                  { value: '', label: 'All Severities' },
+                  { value: 'CRITICAL_STOP', label: 'CRITICAL_STOP' },
+                  { value: 'WARNING', label: 'WARNING' },
+                  { value: 'INFO', label: 'INFO' },
+                ],
+              },
+              {
+                id: 'qw-stat',
+                label: 'Status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: [
+                  { value: '', label: 'All Statuses' },
+                  { value: 'open', label: 'Open' },
+                  { value: 'acknowledged', label: 'Acknowledged' },
+                  { value: 'resolved', label: 'Resolved' },
+                ],
+              },
+            ]}
+            onReset={() => {
+              setSearchQuery('')
+              setSeverityFilter('')
+              setStatusFilter('')
+            }}
+          />
+          {filteredAlerts.length === 0 ? (
+            <p className="muted">No safety or quality alerts matched the active filters.</p>
           ) : (
             <div className="alert-stack">
-              {alerts.map(item => (
+              {filteredAlerts.map(item => (
                 <button
                   key={item.id}
                   type="button"
@@ -126,7 +184,7 @@ export function QualityWorkbenchPage({
                   <div className="chip-row">
                     {item.deliveries.map(d => (
                       <span key={d.id} className="meta-chip">
-                        <Mail size={13} />
+                        <Mail size={14} />
                         {d.channel}: {d.status} ({d.latency_ms.toFixed(0)}ms)
                       </span>
                     ))}

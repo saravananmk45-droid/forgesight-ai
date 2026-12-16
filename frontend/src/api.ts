@@ -324,8 +324,11 @@ export const api = {
     request<NotificationRecord>(`/notifications/${encodeURIComponent(notificationId)}/acknowledge`, {
       method: 'POST',
     }),
-  auditEvents: (params: { limit?: number; action?: string; actor?: string } = {}) => {
-    const query = new URLSearchParams({ limit: String(params.limit ?? 100) })
+  auditEvents: (params: { limit?: number; offset?: number; action?: string; actor?: string } = {}) => {
+    const query = new URLSearchParams({
+      limit: String(params.limit ?? 100),
+      offset: String(params.offset ?? 0),
+    })
     if (params.action?.trim()) query.set('action', params.action.trim())
     if (params.actor?.trim()) query.set('actor', params.actor.trim())
     return request<AuditEventRecord[]>(`/audit-events?${query.toString()}`)
@@ -407,6 +410,13 @@ export const api = {
   }) =>
     request<CameraStreamRecord>('/streams', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+  updateStream: (
+    streamId: string,
+    body: { status?: 'live' | 'paused' | 'degraded' | 'offline'; target_fps?: number; screening_threshold?: number },
+  ) =>
+    request<CameraStreamRecord>(`/streams/${encodeURIComponent(streamId)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
   probeStream: (streamId: string) =>
     request<Record<string, unknown>>(`/streams/${encodeURIComponent(streamId)}/probe`, { method: 'POST' }),

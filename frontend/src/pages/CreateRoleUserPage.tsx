@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { CheckCircle2, Eye, EyeOff, KeyRound, RefreshCw, ShieldCheck, UserPlus, Users } from 'lucide-react'
 import { api } from '../api'
-import { ActionButton, KpiCard, PageShell, SurfaceCard } from '../components/ui'
+import { ActionButton, FilterBar, KpiCard, PageShell, SurfaceCard } from '../components/ui'
 import type { CanonicalRole, UserAccountRecord } from '../types'
 import { formatDate } from '../utils/format'
 
@@ -64,7 +64,27 @@ export function CreateRoleUserPage({
   const [zonesText, setZonesText] = useState('ZONE-STAMP-01, ZONE-WELD-02')
   const [department, setDepartment] = useState('Manufacturing Quality')
   const [shift, setShift] = useState<'day_a' | 'swing_b' | 'night_c'>('day_a')
+  const [userSearch, setUserSearch] = useState('')
+  const [roleFilter, setRoleFilter] = useState('')
+  const [syncFilter, setSyncFilter] = useState('')
+  const [userPage, setUserPage] = useState(0)
   const [busy, setBusy] = useState(false)
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase()
+    return users.filter(u => {
+      if (roleFilter && !u.roles.includes(roleFilter)) return false
+      const syncState = u.keycloak_sync_status || 'pending'
+      if (syncFilter && syncState !== syncFilter) return false
+      if (q && !`${u.email} ${u.display_name} ${u.plant_id || ''}`.toLowerCase().includes(q)) {
+        return false
+      }
+      return true
+    })
+  }, [roleFilter, syncFilter, userSearch, users])
+
+  const usersPageSize = 10
+  const pagedUsers = filteredUsers.slice(userPage * usersPageSize, (userPage + 1) * usersPageSize)
 
   const loadUsers = useCallback(async () => {
     try {
@@ -100,9 +120,15 @@ export function CreateRoleUserPage({
       setEmail('')
       setFullName('')
       setInitialPassword('')
-      onNotice(
-        `Provisioned ${created.email} (${created.roles[0]}) — Keycloak sync: ${created.keycloak_sync_status ?? 'pending'}.`,
-      )
+      const syncState = created.keycloak_sync_status ?? 'pending'
+      const syncDetail = created.keycloak_sync_detail ? ` (${created.keycloak_sync_detail})` : ''
+      if (syncState === 'failed') {
+        onError(`User ${created.email} saved in DB, but Keycloak sync failed${syncDetail}.`)
+      } else {
+        onNotice(
+          `Provisioned ${created.email} (${created.roles[0]}) — Keycloak sync: ${syncState.toUpperCase()}${syncDetail}.`,
+        )
+      }
       await loadUsers()
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : 'Could not provision user')
@@ -115,7 +141,13 @@ export function CreateRoleUserPage({
     setBusy(true)
     try {
       const updated = await api.resyncAdminUserKeycloak(userId)
-      onNotice(`Keycloak sync for ${updated.email}: ${updated.keycloak_sync_status}.`)
+      const syncState = updated.keycloak_sync_status ?? 'pending'
+      const syncDetail = updated.keycloak_sync_detail ? ` — ${updated.keycloak_sync_detail}` : ''
+      if (syncState === 'failed') {
+        onError(`Keycloak resync failed for ${updated.email}${syncDetail}`)
+      } else {
+        onNotice(`Keycloak sync for ${updated.email}: ${syncState.toUpperCase()}${syncDetail}`)
+      }
       await loadUsers()
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : 'Keycloak resync failed')
@@ -142,7 +174,7 @@ export function CreateRoleUserPage({
         <KpiCard label="Total Provisioned" value={users.length} hint="Active DB RBAC records" icon={<Users size={18} />} />
         <KpiCard label="Keycloak Synced" value={syncedCount} hint={`${users.length - syncedCount} pending local sync`} icon={<KeyRound size={18} />} />
         <KpiCard label="Profiles Completed" value={completedCount} hint="Completed /welcome onboarding" icon={<CheckCircle2 size={18} />} />
-        <KpiCard label="Canonical Roles" value={7} hint="SoD enforced across API" icon={<ShieldCheck size={18} />} />
+        <KpiCard label="Canonical Roles" value={ROLE_CARDS.length} hint="SoD enforced across API" icon={<ShieldCheck size={18} />} />
       </div>
 
       <SurfaceCard>
@@ -253,8 +285,53 @@ export function CreateRoleUserPage({
 
       <SurfaceCard>
         <div className="panel-head" style={{ marginBottom: '12px' }}>
-          <h3><Users size={20} /> Provisioned Users &amp; Keycloak Sync Directory</h3>
+          <h3><Users size={20} /> Provisioned Users &amp; Keycloak Sync Directory ({filteredUsers.length})</h3>
         </div>
+        <FilterBar
+          searchValue={userSearch}
+          onSearchChange={v => {
+            setUserSearch(v)
+            setUserPage(0)
+          }}
+          searchLabel="Search Directory"
+          searchPlaceholder="Search email, name, or plant…"
+          selects={[
+            {
+              id: 'cu-role-filter',
+              label: 'Role',
+              value: roleFilter,
+              onChange: v => {
+                setRoleFilter(v)
+                setUserPage(0)
+              },
+              options: [
+                { value: '', label: 'All 7 Roles' },
+                ...ROLE_CARDS.map(card => ({ value: card.role, label: card.title })),
+              ],
+            },
+            {
+              id: 'cu-sync-filter',
+              label: 'Keycloak Sync',
+              value: syncFilter,
+              onChange: v => {
+                setSyncFilter(v)
+                setUserPage(0)
+              },
+              options: [
+                { value: '', label: 'All Sync States' },
+                { value: 'synced', label: 'Synced' },
+                { value: 'pending', label: 'Pending' },
+                { value: 'failed', label: 'Failed' },
+              ],
+            },
+          ]}
+          onReset={() => {
+            setUserSearch('')
+            setRoleFilter('')
+            setSyncFilter('')
+            setUserPage(0)
+          }}
+        />
         <div className="table-wrap">
           <table className="data-table">
             <thead>
@@ -269,7 +346,7 @@ export function CreateRoleUserPage({
               </tr>
             </thead>
             <tbody>
-              {users.map(u => {
+              {pagedUsers.map(u => {
                 const syncState = u.keycloak_sync_status || 'pending'
                 return (
                   <tr key={u.id}>
@@ -302,6 +379,28 @@ export function CreateRoleUserPage({
               })}
             </tbody>
           </table>
+        </div>
+        <div className="pagination-controls">
+          <span>
+            Showing {filteredUsers.length ? userPage * usersPageSize + 1 : 0}–
+            {Math.min((userPage + 1) * usersPageSize, filteredUsers.length)} of {filteredUsers.length} user(s)
+          </span>
+          <div className="inline-actions">
+            <ActionButton
+              variant="secondary"
+              disabled={userPage === 0}
+              onClick={() => setUserPage(p => Math.max(0, p - 1))}
+            >
+              Previous
+            </ActionButton>
+            <ActionButton
+              variant="secondary"
+              disabled={(userPage + 1) * usersPageSize >= filteredUsers.length}
+              onClick={() => setUserPage(p => p + 1)}
+            >
+              Next
+            </ActionButton>
+          </div>
         </div>
       </SurfaceCard>
     </PageShell>

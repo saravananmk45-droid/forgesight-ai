@@ -14,7 +14,11 @@ from forgesight.api import create_app
 from forgesight.config import Settings
 from forgesight.security import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 from forgesight.services.email_templates import build_otp_email_bodies
-from forgesight.services.keycloak_admin import KeycloakSyncResult
+from forgesight.services.keycloak_admin import (
+    KeycloakSyncResult,
+    _resolve_keycloak_admin_base,
+    provision_keycloak_user,
+)
 
 TEST_KEY = "v21-test-only-secret-0123456789abcdef0123456"
 
@@ -293,4 +297,93 @@ def test_dev_origin_normalization_and_profile_patch_csrf_and_origin_enforcement(
         assert ok.status_code == 200
         assert ok.json()["status"] == "updated"
         assert ok.json()["profile_completed"] is True
+
+
+def test_keycloak_realm_resolution_missing_role_autocreate_and_failure_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import httpx2
+
+    # Realm is inferred from KEYCLOAK_ISSUER_URL even when KEYCLOAK_ADMIN_BASE_URL is set.
+    s = Settings(
+        app_api_key=SecretStr(TEST_KEY),
+        database_url=f"sqlite:///{(tmp_path / 'kc_unit.sqlite3').as_posix()}",
+        auth_mode="hybrid",
+        keycloak_issuer_url="http://127.0.0.1:8180/realms/forgesight",
+        keycloak_admin_base_url="http://127.0.0.1:8180",
+        keycloak_client_id="forgesight-frontend",
+        keycloak_admin_username="Admin",
+        keycloak_admin_password=SecretStr("Admin@123"),
+    )
+    assert _resolve_keycloak_admin_base(s) == ("http://127.0.0.1:8180", "forgesight")
+
+    created_roles: list[str] = []
+    mapped_roles: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if path == "/realms/master/protocol/openid-connect/token":
+            return httpx2.Response(200, json={"access_token": "adm-tok"})
+        if request.method == "POST" and path == "/admin/realms/forgesight/users":
+            return httpx2.Response(
+                201, headers={"location": "http://127.0.0.1:8180/admin/realms/forgesight/users/kc-99"}
+            )
+        if request.method == "GET" and path == "/admin/realms/forgesight/roles/plant_admin":
+            if "plant_admin" not in created_roles:
+                return httpx2.Response(404)
+            return httpx2.Response(200, json={"id": "role-pa", "name": "plant_admin"})
+        if request.method == "POST" and path == "/admin/realms/forgesight/roles":
+            created_roles.append("plant_admin")
+            return httpx2.Response(201)
+        if request.method == "GET" and "/roles/" in path:
+            return httpx2.Response(404)
+        if request.method == "POST" and path.endswith("/role-mappings/realm"):
+            mapped_roles.append(request.content.decode())
+            return httpx2.Response(204)
+        return httpx2.Response(404)
+
+    transport = httpx2.MockTransport(handler)
+    real_client = httpx2.Client
+    monkeypatch.setattr(
+        httpx2,
+        "Client",
+        lambda **kwargs: real_client(transport=transport, **kwargs),
+    )
+
+    res = provision_keycloak_user(
+        email="sachin@forgesight.local",
+        username="sachin@forgesight.local",
+        full_name="Sachin",
+        role="plant_admin",
+        tenant_id="local-development",
+        plant_id="PLANT-01",
+        zone_ids=["ZONE-STAMP-01"],
+        department="Operations",
+        shift="day_a",
+        settings=s,
+        password="ValidPassword!1",
+    )
+    assert res.synced is True
+    assert res.status == "synced"
+    assert res.keycloak_user_id == "kc-99"
+    assert created_roles == ["plant_admin"]
+    assert mapped_roles
+
+    # Missing admin password returns 'failed' (never silently 'pending').
+    no_pw = s.model_copy(update={"keycloak_admin_password": None})
+    fail_res = provision_keycloak_user(
+        email="sachin@forgesight.local",
+        username="sachin@forgesight.local",
+        full_name="Sachin",
+        role="plant_admin",
+        tenant_id="local-development",
+        plant_id="PLANT-01",
+        zone_ids=["ZONE-STAMP-01"],
+        department=None,
+        shift=None,
+        settings=no_pw,
+    )
+    assert fail_res.synced is False
+    assert fail_res.status == "failed"
+
 
